@@ -5,7 +5,7 @@ import pytest
 from modbot.overrides import build_wiki
 
 ROOT = Path(__file__).parent
-SUMMARY = (ROOT / "fixtures" / "SUMMARY.md").read_text(encoding="utf-8")  # the real one, 2026-12-06
+SUMMARY = (ROOT / "fixtures" / "SUMMARY.md").read_text(encoding="utf-8")  # real copy from 2026-12-06
 SITEIGNORE = (ROOT / "fixtures" / "siteignore.txt").read_text(encoding="utf-8")
 EXAMPLE = (ROOT.parent / "examples" / "bot-commands.md").read_text(encoding="utf-8")
 BASE = "https://wiki.arkhammodding.dev"
@@ -22,5 +22,5 @@ def wiki():
 
 @pytest.fixture
 def full_wiki():
-    """Without .siteignore, so with the Asylum and City & Origins sections."""
+    # no .siteignore, so Asylum and City/Origins are in
     return make_wiki(siteignore="")

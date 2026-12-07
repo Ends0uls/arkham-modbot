@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Review incoming changes, then update and rebuild. Run on the server.
+# show what's coming in, ask, then pull and rebuild
 set -euo pipefail
 
-# In a function, so bash has read the whole script before git replaces this file.
+# wrapped in main() because git might replace this file while it's running
 main() {
     cd "$(dirname "$(readlink -f "$0")")"
 
@@ -31,8 +31,7 @@ main() {
         return
     fi
 
-    # What `git pull` does after fetching, but pinned to the commit shown above:
-    # a push made while you were reading is not included.
+    # merge instead of pull so we get exactly what was just reviewed
     git merge --ff-only "$incoming"
     docker compose up -d --build
     docker compose ps

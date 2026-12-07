@@ -14,8 +14,6 @@ TABLE = "| Page | Extra commands |\n|---|---|\n| Audio | wwise |"
 
 
 class FakeGitHub:
-    """Files by path. ETags are derived from the content, as on GitHub."""
-
     def __init__(self):
         self.files = {"Pages/SUMMARY.md": SUMMARY, ".siteignore": SITEIGNORE}
         self.requests = []
@@ -52,7 +50,7 @@ def test_missing_overrides_page_is_normal_and_quiet(tmp_path, github, caplog):
         first = len(caplog.records)
         for _ in range(5):
             assert refresh(store).message == "No changes: 78 pages."
-    assert len(caplog.records) == first  # nothing logged on later checks
+    assert len(caplog.records) == first
     assert not [r for r in caplog.records if r.levelno > logging.INFO]
     assert "404" not in caplog.text
     assert store.wiki.lookup("mesh")
@@ -79,7 +77,7 @@ def test_overrides_page_appears_changes_fails_and_disappears(tmp_path, github, c
     assert refresh(store).ok and store.wiki.lookup("wwise")
     github.files[OVERRIDES] = FetchError("HTTP 500")
     github.files["Pages/SUMMARY.md"] = SUMMARY + "* [Brand New](brand-new.md)\n"
-    assert refresh(store).ok  # the page list still updates, with the previous overrides
+    assert refresh(store).ok
     assert store.wiki.lookup("wwise") and store.wiki.lookup("brand-new")
     github.files[OVERRIDES] = TABLE + "\n| Nonsense | x |"
     assert "Nonsense" in refresh(store).message and "Nonsense" in caplog.text
@@ -171,7 +169,7 @@ def test_http_fetch_against_a_real_server(monkeypatch):
                     await http_fetch(base + path, None)
         finally:
             await runner.cleanup()
-        with pytest.raises(FetchError):  # nothing listens here any more
+        with pytest.raises(FetchError):  # server's gone
             await http_fetch(base + "/good", None)
 
     asyncio.run(scenario())

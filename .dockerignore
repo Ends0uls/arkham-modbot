@@ -1,4 +1,3 @@
-# Allowlist: nothing else (.env, .git) can end up in the image.
 *
 !modbot/
 !tests/

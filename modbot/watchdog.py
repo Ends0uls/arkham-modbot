@@ -1,9 +1,5 @@
-"""
-Ends the process when a background loop stalls, so that Docker's restart policy
-starts it again. Docker itself does nothing about an unhealthy container.
-
-Runs in its own thread, because a blocked event loop could not notice itself.
-"""
+# Docker won't restart an unhealthy container, so we kill ourselves and let the restart policy do it.
+# Has to be a thread, a blocked event loop can't notice it's blocked.
 
 import os
 import threading
@@ -14,8 +10,7 @@ EXIT_CODE = 70
 
 
 def _exit(reason: str) -> None:
-    # Not logging and sys.exit: the stuck main thread could hold the logging lock,
-    # and sys.exit only ends the thread that calls it.
+    # no logging here, the stuck thread might be holding the lock. sys.exit would only end this thread
     os.write(2, f"CRITICAL modbot.watchdog {reason}. Exiting so Docker restarts the bot\n".encode())
     os._exit(EXIT_CODE)
 
@@ -23,7 +18,7 @@ def _exit(reason: str) -> None:
 class Watchdog:
     def __init__(self, limits: dict[str, float], clock: Callable[[], float] = time.monotonic,
                  on_stall: Callable[[str], None] = _exit):
-        """`limits`: for each loop, the number of seconds it may go without a beat()."""
+        # limits: loop name -> max seconds between beats
         self.limits = limits
         self._clock = clock
         self._on_stall = on_stall

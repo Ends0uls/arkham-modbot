@@ -1,5 +1,3 @@
-"""Turning titles and typed words into comparable forms."""
-
 import re
 import unicodedata
 
@@ -7,7 +5,6 @@ NOT_PLURAL = {"lens", "physics", "graphics", "series", "news"}
 
 
 def slugify(text: str) -> str:
-    """'Knight's Shading' -> 'knights-shading', 'UE3/UDK documentation' -> 'ue3-udk-documentation'"""
     text = re.sub(r"['’`]", "", text)
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9_]+", "-", text).strip("-_")[:80].strip("-_")
@@ -24,5 +21,5 @@ def singular(word: str) -> str:
 
 
 def key(word: str) -> str:
-    """The form commands are looked up by. Makes ?mesh and ?meshes the same command."""
+    # ?mesh and ?meshes end up as the same key
     return "-".join(singular(part) for part in slugify(word).split("-"))

@@ -1,5 +1,3 @@
-"""Settings from environment variables. See .env.example."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +47,7 @@ def load_config(env: Mapping[str, str]) -> Config:
     token = get("DISCORD_TOKEN")
     if not token:
         raise ConfigError("DISCORD_TOKEN is not set")
-    guild_ids = ids("GUILD_IDS") | ids("GUILD_ID")  # GUILD_ID: the old name, still accepted
+    guild_ids = ids("GUILD_IDS") | ids("GUILD_ID")  # GUILD_ID is the old name
     sync_global = get("SYNC_GLOBAL", "false").lower() in {"1", "true", "yes", "on"}
     if not guild_ids and not sync_global:
         raise ConfigError("Set GUILD_IDS, or SYNC_GLOBAL=true")

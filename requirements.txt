@@ -1,8 +1,7 @@
-# Direct dependencies
 discord.py==2.7.1
 aiohttp==3.14.5
 
-# Transitive dependencies, pinned so every build installs the same thing
+# transitive
 aiohappyeyeballs==2.7.1
 aiosignal==1.4.0
 attrs==26.1.0

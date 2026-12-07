@@ -1,5 +1,3 @@
-"""The Discord side: ?commands, slash commands, answers to questions, background loops."""
-
 import logging
 import math
 import re
@@ -18,8 +16,8 @@ from .wiki import RESERVED, Page, Wiki
 
 log = logging.getLogger(__name__)
 
-HEARTBEAT_FILE = Path("/tmp/heartbeat")  # the Dockerfile HEALTHCHECK reads this path
-HEARTBEAT_LIMIT = 10 * 60  # also how long the bot may be disconnected from Discord
+HEARTBEAT_FILE = Path("/tmp/heartbeat")  # also in the Dockerfile
+HEARTBEAT_LIMIT = 10 * 60
 RELOAD_COOLDOWN = 60
 PREFIX_RE = re.compile(r"\?([a-z0-9_-]{1,100})(?=\s|$)", re.IGNORECASE)
 COLOUR = 0xFF7B19  # the wiki's accent colour
@@ -38,7 +36,6 @@ class Cooldown:
         return max(0.0, self._last.get(key, -math.inf) + self._seconds - self._clock())
 
     def hit(self, key: int = 0) -> bool:
-        """True if there is no cooldown, which also starts a new one."""
         now = self._clock()
         self._last = {k: t for k, t in self._last.items() if now - t < self._seconds}
         if key in self._last:
@@ -72,7 +69,6 @@ def answer_embed(word: str, pages: list[Page]) -> discord.Embed:
 
 
 def list_embeds(wiki: Wiki) -> list[discord.Embed]:
-    """All commands in wiki order, split over as many embeds as needed. One is sent per message."""
     if not wiki.pages:
         return [discord.Embed(title="Wiki pages", description="No pages are loaded right now.", colour=COLOUR)]
     texts, text, section = [], "", None
@@ -100,7 +96,7 @@ def list_embeds(wiki: Wiki) -> list[discord.Embed]:
 
 
 def reply_target(message: discord.Message, bot_id: int) -> discord.MessageReference:
-    """The message the page should answer: the one replied to, or else the command itself."""
+    # ?mesh as a reply should answer whoever got replied to, not the person typing it
     own = message.to_reference(fail_if_not_exists=False)
     ref = message.reference
     if message.type is not discord.MessageType.reply or ref is None or ref.message_id is None:
@@ -115,14 +111,13 @@ def reply_target(message: discord.Message, bot_id: int) -> discord.MessageRefere
 
 class ModBot(discord.Client):
     def __init__(self, config: Config, store: WikiStore):
-        # Only what is needed. message_content is privileged: it must also be
-        # switched on in the Discord developer portal.
+        # message_content also has to be enabled in the dev portal
         intents = discord.Intents(guilds=True, guild_messages=True, message_content=True)
-        # Otherwise every start logs warnings about missing voice libraries.
+        # shut up about missing voice libs
         discord.VoiceClient.warn_nacl = discord.VoiceClient.warn_dave = False
         super().__init__(
             intents=intents,
-            allowed_mentions=discord.AllowedMentions.none(),  # covers every message, replies included
+            allowed_mentions=discord.AllowedMentions.none(),
             max_messages=None,
             member_cache_flags=discord.MemberCacheFlags.none(),
             chunk_guilds_at_startup=False,
@@ -141,8 +136,6 @@ class ModBot(discord.Client):
         self._add_slash_commands()
         self.refresh_loop.change_interval(minutes=config.refresh_minutes)
 
-    # ---- startup and background work ----
-
     async def setup_hook(self) -> None:
         self.store.load_cache()
         self.refresh_loop.start()
@@ -151,7 +144,7 @@ class ModBot(discord.Client):
         await self._sync_commands()
 
     async def _sync_commands(self) -> None:
-        """Register in the listed servers or globally, and clear the other, or commands would show up twice."""
+        # guild and global commands both show up if registered, so clear whichever we're not using
         guilds = [discord.Object(i) for i in sorted(self.config.guild_ids)]
         if not self.config.sync_global:
             for guild in guilds:
@@ -162,7 +155,6 @@ class ModBot(discord.Client):
         await self._sync(None)
 
     async def _sync(self, guild: discord.abc.Snowflake | None) -> None:
-        """A failure is only logged, so one server cannot keep the others from getting their commands."""
         where = f"to guild {guild.id}" if guild else "globally"
         try:
             await self.tree.sync(guild=guild)
@@ -172,11 +164,11 @@ class ModBot(discord.Client):
         except (discord.HTTPException, app_commands.AppCommandError) as exc:
             log.error("Could not sync slash commands %s: %s", where, exc)
         else:
-            if self.tree.get_commands(guild=guild):  # not when it only cleared old ones
+            if self.tree.get_commands(guild=guild):
                 log.info("Slash commands synced %s", where)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
-        # Invited only after the bot was started: the sync at startup was refused.
+        # startup sync 403s if we weren't in the server yet
         if guild.id in self.config.guild_ids and not self.config.sync_global:
             await self._sync(guild)
 
@@ -184,9 +176,9 @@ class ModBot(discord.Client):
     async def refresh_loop(self) -> None:
         try:
             await self.store.refresh()
-        except Exception:  # a bug here must not end the loop
+        except Exception:  # tasks.loop dies on unhandled exceptions
             log.exception("Unexpected error while refreshing the page list")
-        # GitHub being down is not a stall: the loop ran.
+        # beat even if the fetch failed, GitHub being down isn't our problem
         self.watchdog.beat("refresh")
 
     @tasks.loop(minutes=1)
@@ -194,8 +186,6 @@ class ModBot(discord.Client):
         self.beat()
 
     def beat(self) -> None:
-        # No heartbeat while disconnected: first the container turns unhealthy,
-        # then the watchdog ends the process.
         if not self.online:
             return
         self.watchdog.beat("heartbeat")
@@ -216,8 +206,6 @@ class ModBot(discord.Client):
     async def on_disconnect(self) -> None:
         self.online = False
 
-    # ---- messages ----
-
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or message.webhook_id or message.guild is None:
             return
@@ -235,7 +223,7 @@ class ModBot(discord.Client):
         elif pages := wiki.lookup(word):
             replies = [(reply_target(message, self.user.id), {"embed": answer_embed(word, pages)})]
         elif message.content.strip() == match[0] and (close := wiki.suggest(word)):
-            # Only for a lone "?word", so ordinary sentences never trigger it.
+            # only a bare ?word, otherwise "?what are you doing" gets suggestions
             replies = [(own, {"content": f"Did you mean `?{close}`?"})]
         else:
             return
@@ -243,7 +231,7 @@ class ModBot(discord.Client):
             await self._send(message.channel, replies)
 
     def _auto_reply_here(self, channel) -> bool:
-        # parent_id: threads and forum posts count as their channel.
+        # threads and forum posts count as their parent
         ids = self.config.auto_reply_channel_ids
         return channel.id in ids or getattr(channel, "parent_id", None) in ids
 
@@ -258,7 +246,7 @@ class ModBot(discord.Client):
             outcome = "channel cooldown"
         else:
             outcome = f"answered with {len(chosen)}"
-        # The scores, not the message: what people write does not belong in the log.
+        # don't log what people actually wrote
         log.info("Question %s in channel %s: %s (%s)", message.id, message.channel.id, outcome,
                  ", ".join(f"{m.page.name} {m.score:.2f}" for m in matches[:5]))
         if outcome.startswith("answered"):
@@ -274,8 +262,6 @@ class ModBot(discord.Client):
             log.warning("Missing permissions to answer in channel %s", channel.id)
         except discord.HTTPException as exc:
             log.error("Could not answer in channel %s: %s", channel.id, exc)
-
-    # ---- slash commands ----
 
     def _add_slash_commands(self) -> None:
         @self.tree.command(name="wiki", description="Link a page of the modding wiki")

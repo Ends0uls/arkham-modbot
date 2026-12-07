@@ -3,7 +3,7 @@ from conftest import make_wiki
 
 from modbot.questions import MAX_SUGGESTIONS, QuestionMatcher, pick
 
-THRESHOLD = 0.65  # the default of AUTO_REPLY_MIN_SCORE
+THRESHOLD = 0.65  # default
 
 
 def suggestions(wiki, text):
@@ -38,21 +38,21 @@ def test_true_positives(wiki, question, page):
 
 
 @pytest.mark.parametrize("text", [
-    # Not a question for help
+    # not asking for help
     "nice mesh!", "I added a new suit slot today", "did you see the new suit?", "can you see my new skin?",
     "what do you think of my mesh?", "What are the new skins like?", "Is the rain better in Origins?",
     "lighting looks great, how did you do that?", "Adding Skins",
-    # About the game, not about modding
+    # about the game
     "What's the best skin in the game?", "How do I unlock the 2008 suit?", "Where can I buy the new skin?",
     "How do I beat the Arkham Knight boss?", "How do I install the game?", "What is your favourite batmobile?",
     "Where can I watch the movie with the new suit?",
-    # General chat
+    # chatter
     "How are you doing?", "What time is it?", "how does it work", "What are you working on?", "How can I join the team?",
     "Can I post my art here?", "How do I change my name in this server?", "how do I get the modder role",
     "how do I record gameplay with audio on obs", "how do I fix my controller", "???", "",
-    # The wiki has no page for it
+    # no page for this (yet)
     "how do I replace textures?",
-    # Only in code or a link
+    # inside code/links
     "how do I fix `audio`?", "how do I open https://example.com/audio ?",
 ])
 def test_false_positives(wiki, text):

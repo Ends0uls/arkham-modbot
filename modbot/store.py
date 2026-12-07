@@ -1,5 +1,3 @@
-"""Fetches the wiki's page list from GitHub and keeps the last good copy on disk."""
-
 import asyncio
 import json
 import logging
@@ -17,7 +15,7 @@ from .wiki import InvalidSummary, Wiki
 
 log = logging.getLogger(__name__)
 
-PAGES_DIR = "Pages/"  # the builder's --input in the wiki's GitHub workflow
+PAGES_DIR = "Pages/"
 SUMMARY = PAGES_DIR + "SUMMARY.md"
 SITEIGNORE = ".siteignore"
 MAX_BYTES = 512 * 1024
@@ -30,11 +28,11 @@ class FetchError(Exception):
 
 @dataclass(frozen=True)
 class File:
-    text: str | None  # None: the file does not exist
+    text: str | None  # None = 404
     etag: str | None = None
 
 
-# Called with a URL and an ETag. Returns None if the file was not modified.
+# (url, etag) -> File, or None on a 304
 Fetcher = Callable[[str, str | None], Awaitable[File | None]]
 
 
@@ -77,13 +75,12 @@ class WikiStore:
         self.wiki_url = wiki_url
         self.wiki = Wiki()
         self.matcher = QuestionMatcher(self.wiki)
-        self._files: dict[str, File] = {}  # what self.wiki was built from
+        self._files: dict[str, File] = {}
         self._cache_file = cache_dir / "wiki.json"
         self._fetch = fetch
         self._lock = asyncio.Lock()
 
     def _use(self, files: dict[str, File]) -> None:
-        """Raises InvalidSummary, and then changes nothing."""
         def text(path: str) -> str:
             return files[path].text or "" if path in files else ""
 
@@ -92,7 +89,6 @@ class WikiStore:
         self.wiki, self.matcher, self._files = wiki, QuestionMatcher(wiki), files
 
     def load_cache(self) -> None:
-        """Start from the last good copy, so a restart works while GitHub is down."""
         try:
             data = json.loads(self._cache_file.read_text(encoding="utf-8"))
             if data["source"] != self.source_url:
@@ -112,7 +108,6 @@ class WikiStore:
         return await self._fetch(f"{self.source_url}/{quote(path)}", etag) or known
 
     async def refresh(self, force: bool = False) -> RefreshResult:
-        """Never raises for a failed download or an unusable file: the current list stays in use."""
         async with self._lock:
             paths = (SUMMARY, SITEIGNORE, self.overrides_path)
             results = await asyncio.gather(*(self._get(p, force) for p in paths), return_exceptions=True)
@@ -121,13 +116,13 @@ class WikiStore:
                 if isinstance(result, FetchError):
                     if path != self.overrides_path:
                         return self._failed(f"Could not fetch {path}: {result}")
-                    # Optional, so a problem with it must not hold up the page list.
+                    # it's optional, don't block the page list over it
                     log.warning("Could not fetch %s: %s. Using the previous version", path, result)
                     result = self._files.get(path, File(None))
                 elif isinstance(result, BaseException):
                     raise result
                 files[path] = result
-            # A missing .siteignore or overrides page is normal. A missing SUMMARY.md is not.
+            # the other two are allowed to 404
             if files[SUMMARY].text is None:
                 return self._failed(f"{SUMMARY} does not exist in {self.source_url}")
 
@@ -163,6 +158,6 @@ class WikiStore:
         tmp = self._cache_file.with_suffix(".tmp")
         try:
             tmp.write_text(json.dumps({"source": self.source_url, "files": files}), encoding="utf-8")
-            os.replace(tmp, self._cache_file)  # atomic: never leaves a half-written cache
+            os.replace(tmp, self._cache_file)
         except OSError as exc:
             log.error("Could not write the cache %s: %s", self._cache_file, exc)

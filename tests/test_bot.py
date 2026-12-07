@@ -1,5 +1,3 @@
-"""Bot behaviour with stand-ins for Discord objects. Nothing here contacts Discord."""
-
 import asyncio
 import logging
 from types import SimpleNamespace
@@ -33,11 +31,11 @@ def make_bot(tmp_path, **env):
 
 
 def user(id, bot=False):
-    return SimpleNamespace(id=id, bot=bot)  # no roles: nothing may depend on them
+    return SimpleNamespace(id=id, bot=bot)
 
 
 def message(content, author=EXPERT, reply_to=None, channel=50, parent=None, **changes):
-    """reply_to: author id of the message replied to, "unknown" or "deleted"."""
+    # reply_to: author id, "unknown" or "deleted"
     fields = dict(
         id=100, content=content, author=user(author), webhook_id=None, guild=object(),
         channel=SimpleNamespace(id=channel, parent_id=parent, send=AsyncMock()),
@@ -55,12 +53,9 @@ def message(content, author=EXPERT, reply_to=None, channel=50, parent=None, **ch
 
 
 def say(bot, msg):
-    """Returns the keyword arguments of everything the bot sent in answer."""
     asyncio.run(bot.on_message(msg))
     return [call.kwargs for call in msg.channel.send.await_args_list]
 
-
-# ---- ?commands ----
 
 @pytest.mark.parametrize("text", ["?mesh", "?MESHES", "?ak-meshes", "?mesh have a look at this"])
 def test_page(tmp_path, text):
@@ -108,7 +103,7 @@ def test_ignores_bots_webhooks_and_dms(tmp_path, text, changes):
 
 def test_cooldown_is_per_user(tmp_path):
     bot = make_bot(tmp_path)
-    assert say(bot, message("?ban")) == []  # ignored words do not start a cooldown
+    assert say(bot, message("?ban")) == []
     assert len(say(bot, message("?mesh"))) == 1
     assert say(bot, message("?mesh")) == []
     assert len(say(bot, message("?mesh", author=BEGINNER))) == 1
@@ -149,8 +144,6 @@ def test_long_list_is_split():
     assert "".join(e.description for e in embeds).count("`?page-number-") == 300
 
 
-# ---- questions ----
-
 @pytest.mark.parametrize("where", [{"channel": HELP_CHANNEL}, {"channel": 61, "parent": HELP_CHANNEL}])
 def test_question_is_answered_and_its_scores_logged(tmp_path, caplog, where):
     with caplog.at_level(logging.INFO):
@@ -175,10 +168,8 @@ def test_question_cooldown_is_per_channel(tmp_path, caplog):
         assert say(bot, message(QUESTION, channel=60, author=BEGINNER)) == []
     assert "channel cooldown" in caplog.text
     assert len(say(bot, message(QUESTION, channel=70))) == 1
-    assert len(say(bot, message("?mesh", channel=60))) == 1  # commands are not affected
+    assert len(say(bot, message("?mesh", channel=60))) == 1
 
-
-# ---- slash commands ----
 
 def interaction(user_id=EXPERT):
     return SimpleNamespace(user=user(user_id), response=AsyncMock(), followup=AsyncMock())
@@ -268,8 +259,6 @@ def test_joining_a_listed_server_syncs_it(tmp_path, guild_id, expected):
     asyncio.run(bot.on_guild_join(SimpleNamespace(id=guild_id)))
     assert bot.tree.sync.await_count == expected
 
-
-# ---- general ----
 
 def test_no_pings_and_minimal_intents(tmp_path):
     bot = make_bot(tmp_path)

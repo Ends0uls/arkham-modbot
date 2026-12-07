@@ -1,6 +1,6 @@
 # Bot commands
 
-Every wiki page already is a command of the Discord bot. Only add a page here to give it extra commands, or to help the bot recognise questions about it.
+Every wiki page is already a command in the Discord bot. Only add one here if it needs extra commands or the bot keeps missing questions about it.
 
 | Page | Extra commands | Trigger phrases |
 | --- | --- | --- |
@@ -9,5 +9,4 @@ Every wiki page already is a command of the Discord bot. Only add a page here to
 | [Extra Meshes in Hand](batman-arkham-knight/skin-showcase/extra-meshes-in-hand.md) | hand | put a sword in the hand, give my character a gun |
 | [Depth bias](batman-arkham-knight/meshes/concepts/depth-bias.md) | clipping | cape clipping through the body |
 
-* **Page**: link the page. Its title also works if no other page has the same title.
-* **Extra commands** and **Trigger phrases**: separate them with commas. Both may be empty.
+Link the page in the first column, separate everything else with commas. Empty cells are fine.

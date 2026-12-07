@@ -1,8 +1,4 @@
-"""
-The optional overrides page: a table with the columns Page, Extra commands and
-Trigger phrases. GitBook saves a table as Markdown or, once a column has been
-resized, as HTML. Both are read.
-"""
+# GitBook saves tables as markdown until someone resizes a column, then it's HTML. So we parse both.
 
 import html
 import posixpath
@@ -16,7 +12,7 @@ from .words import slugify
 LINK_RE = re.compile(r"\[((?:\\.|[^\]\\])*)\]\((<[^>]+>|[^)\s]+)[^)]*\)")
 MAX_PER_CELL = 50
 
-Cell = tuple[str, str | None]  # text, first link
+Cell = tuple[str, str | None]  # text, href
 
 
 class _TableReader(HTMLParser):
@@ -56,7 +52,7 @@ def _markdown_cell(raw: str) -> Cell:
 
 
 def read_rows(text: str) -> list[list[Cell]]:
-    text = re.sub(r"^(```|~~~).*?^\1", "", text, flags=re.S | re.M)  # examples in code blocks
+    text = re.sub(r"^(```|~~~).*?^\1", "", text, flags=re.S | re.M)  # skip code blocks
     rows = []
     for table in re.findall(r"<table.*?</table>", text, re.S | re.I):
         reader = _TableReader()
@@ -93,7 +89,6 @@ def _items(cell: Cell) -> list[str]:
 
 
 def apply_overrides(wiki: Wiki, text: str, source: str) -> None:
-    """Problems in single rows are added to wiki.warnings, the other rows still count."""
     columns: dict[str, int] | None = None
     found: list[tuple[Page, list[str], list[str]]] = []
     for row in read_rows(text):
@@ -120,7 +115,7 @@ def apply_overrides(wiki: Wiki, text: str, source: str) -> None:
 
     if columns is None:
         wiki.warnings.append("no table with a 'Page' column found")
-    # Added afterwards, so one row cannot change which page the next row means.
+    # separate pass, otherwise a new extra could change what a later row resolves to
     for page, extras, phrases in found:
         for word in extras:
             if not wiki.add_extra(word, page):
@@ -129,7 +124,7 @@ def apply_overrides(wiki: Wiki, text: str, source: str) -> None:
 
 
 def build_wiki(summary: str, siteignore: str, overrides: str, base_url: str, overrides_path: str) -> Wiki:
-    """`overrides_path` is relative to Pages/. Raises InvalidSummary if there are no pages."""
+    # overrides_path is relative to Pages/ here
     pages = parse_summary(summary, IgnoreRules(siteignore), base_url, skip=overrides_path)
     if not pages:
         raise InvalidSummary("SUMMARY.md lists no visible pages")

@@ -1,17 +1,8 @@
-"""
-Matches plain-language questions to pages, for the auto-reply channels.
-
-A sentence must look like someone asking for help (INTENT) and not be about
-playing, buying or opinions (OFF_TOPIC). Its words are then compared with the
-words of each page title, title part and trigger phrase:
-
-    score = share of the title's words that are in the question
-            * (0.4 + 0.6 * share of the question's words that are in the title)
-
-Filler words and general modding verbs count on neither side, and synonyms count
-as the same word, so "How do I make a new suit slot?" is a perfect match for
-"Adding Skins".
-"""
+# Dumb word matching for the auto-reply channels.
+#
+#   score = (title words found in question) * (0.4 + 0.6 * (question words found in title))
+#
+# both as fractions, after dropping filler and folding synonyms.
 
 import re
 from dataclasses import dataclass
@@ -20,7 +11,7 @@ from .wiki import Page, Wiki, title_parts
 from .words import singular
 
 MAX_SUGGESTIONS = 3
-MAX_GAP = 0.2  # leave out pages that score this much lower than the best one
+MAX_GAP = 0.2  # drop anything this far behind the top hit
 MAX_CHARS = 1000
 
 _PEOPLE = r"(?:any|some)(?:one|body)"
@@ -50,7 +41,6 @@ OFF_TOPIC = re.compile(r"""\b(?:
   | (?:start|launch|run|install|download|uninstall)\ (?:the|this|my)\ game
 )\b""", re.X)
 
-# Words that mean the same when people ask about modding.
 PHRASES = [
     (r"\b(?:suit|skin|costume) slots?\b", "skin"),
     (r"\b3d models?\b", "mesh"),
@@ -83,8 +73,8 @@ FILLER = """
     proper section specific tutorial useful wip
 """.split()
 
-# Which game a section or question is about. A question that names another game than
-# the section's gets no suggestion from it: most titles do not say which game they are for.
+# Titles rarely say which game they're for, so go by section. Stops AK pages
+# showing up when someone asks about City.
 GAMES = {
     "knight": re.compile(r"\b(?:knight|b?ak)\b"),
     "city": re.compile(r"\b(?<!gotham )(?:city|b?ac)\b"),
@@ -95,7 +85,7 @@ GAMES = {
 
 
 def _stem(word: str) -> str:
-    """Crude, but the same for both sides: shading/shade/shades -> shad, adding/add -> ad"""
+    # crude, but both sides go through it so it only has to be consistent
     word = singular(word)
     if len(word) >= 6 and word.endswith("ing"):
         word = word[:-3]
@@ -142,7 +132,6 @@ class QuestionMatcher:
                 self._pages.append((page, variants, _games(page.section or "")))
 
     def match(self, text: str) -> list[Match]:
-        """All pages with a score above 0, best first. Empty if the text is not a question for the wiki."""
         text = re.sub(r"```.*?```|`[^`]*`|https?://\S+|<[^>\s]+>", " ", text[:MAX_CHARS], flags=re.S)
         best: dict[Page, float] = {}
         asked_games = _games(text)
@@ -150,7 +139,6 @@ class QuestionMatcher:
             sentence = _clean(sentence)
             if not INTENT.search(sentence) or OFF_TOPIC.search(sentence):
                 continue
-            # A named game only picks the section, it is not part of the topic.
             for pattern in GAMES.values():
                 sentence = pattern.sub(" ", sentence)
             asked = tokens(sentence)
@@ -171,7 +159,6 @@ class QuestionMatcher:
 
 
 def pick(matches: list[Match], min_score: float) -> list[Match]:
-    """The matches that are good enough to post."""
     if not matches:
         return []
     limit = max(min_score, matches[0].score - MAX_GAP)

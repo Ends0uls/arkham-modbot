@@ -1,5 +1,3 @@
-"""Builds the command list from SUMMARY.md and .siteignore. No Discord or network code."""
-
 import difflib
 import fnmatch
 import re
@@ -10,12 +8,11 @@ from urllib.parse import quote, unquote, urlsplit
 
 from .words import key, slugify
 
-RESERVED = ("wiki", "guides")  # ?wiki and ?guides list everything
+RESERVED = ("wiki", "guides")
 RESERVED_KEYS = {key(word) for word in RESERVED}
 FUZZY_CUTOFF = 0.8
 
-# Title words that say too little to be a command of their own. Some also belong
-# to other bots, such as ?level and ?list.
+# Too vague to be commands on their own, or likely to clash with other bots (?level, ?list)
 WEAK_WORDS = set("""
     a an and are around at for from how in into is of on or our the to using we what who with you your
     arkham batman modding mods wiki
@@ -34,11 +31,11 @@ class Page:
     path: str  # relative to Pages/
     url: str
     section: str | None
-    prefix: str  # "ak" for Batman: Arkham Knight, "" without a section
+    prefix: str  # "ak"
     parents: tuple[str, ...]
-    name: str = ""  # the command that leads to this page and no other
-    label: str = ""  # the title, with its place in the wiki if several pages share it
-    extras: list[str] = field(default_factory=list)  # from the overrides page
+    name: str = ""  # unique
+    label: str = ""
+    extras: list[str] = field(default_factory=list)
     phrases: list[str] = field(default_factory=list)
 
     @property
@@ -47,7 +44,7 @@ class Page:
 
 
 class IgnoreRules:
-    """The same rules as IgnoreRules in the wiki's Builder/build.py."""
+    # ported from the wiki's build.py, keep in sync
 
     def __init__(self, text: str):
         self.rules: list[tuple[str, str]] = []
@@ -85,11 +82,8 @@ def unescape_md(text: str) -> str:
 
 
 def page_url(base_url: str, path: str) -> str:
-    """
-    The URL the wiki's builder gives a page (md_path_to_default_html_path and
-    public_url_path in build.py): a README.md is its folder, other pages lose .md,
-    and there is no slash at the end. site.yml has no influence on URLs.
-    """
+    # has to match md_path_to_default_html_path + public_url_path in the wiki's build.py
+    # no trailing slash, the site 404s on those
     p = PurePosixPath(path)
     if p.name.lower() == "readme.md":
         clean = "" if p.parent == PurePosixPath(".") else p.parent.as_posix()
@@ -109,7 +103,7 @@ def section_prefixes(sections: list[str]) -> dict[str, str]:
 
 
 def parse_summary(text: str, ignore: IgnoreRules, base_url: str, skip: str | None = None) -> list[Page]:
-    """Follows parse_summary in build.py. Excluded and hidden pages are left out."""
+    # also mirrors build.py
     rows, section = [], None
     for line in text.splitlines():
         heading = re.match(r"^#{1,3}\s+(.+)", line)
@@ -148,23 +142,14 @@ def parse_summary(text: str, ignore: IgnoreRules, base_url: str, skip: str | Non
 
 
 def title_parts(title: str) -> list[str]:
-    """'Displacement/Morphs' -> ['Displacement', 'Morphs']. One part if there is nothing to split."""
+    # 'Displacement/Morphs' -> ['Displacement', 'Morphs']
     parts = [p.strip() for p in re.split(r"[/,()\[\]&:]|\band\b", title)]
     return [p for p in parts if p and any(w not in WEAK_WORDS for w in slugify(p).split("-"))]
 
 
 class Wiki:
-    """
-    All pages and the words that lead to them. A word is looked up in this order,
-    and the first group that knows it decides. Several pages in that group: all
-    of them are returned.
-
-    1. extra commands from the overrides page
-    2. page titles
-    3. titles with a section or parent page in front: ak-meshes, meshes-rain
-    4. parts of a title: 'morphs' for Displacement/Morphs
-    5. single key words of a title
-    """
+    # Lookup order: extras, titles, qualified (ak-meshes, meshes-rain), title parts, keywords.
+    # First one that knows the word wins, and may return several pages.
 
     def __init__(self, pages: list[Page] = ()):
         self.pages = list(pages)
@@ -174,7 +159,7 @@ class Wiki:
         self.qualified: dict[str, list[Page]] = {}
         self.parts: dict[str, list[Page]] = {}
         self.keywords: dict[str, list[Page]] = {}
-        self._shown: dict[str, str] = {}  # key -> the word as people write it
+        self._shown: dict[str, str] = {}
         self.prefixes = {p.prefix for p in self.pages if p.prefix}
 
         for page in self.pages:
@@ -187,13 +172,13 @@ class Wiki:
             for word in slug.split("-"):
                 if len(word) >= 3 and word not in WEAK_WORDS:
                     self._add(self.keywords, word, page)
-                    if len(word) >= 8 and word.endswith("ing"):  # ?install for Installing Mods
+                    if len(word) >= 8 and word.endswith("ing"):  # installing -> install
                         self._add(self.keywords, word[:-3], page)
 
         self.assign_names()
 
     def assign_names(self) -> None:
-        """Also needed after adding extras: they can take over a word that was a page's name."""
+        # rerun after adding extras, they can steal a page's name
         titles = Counter(p.title.lower() for p in self.pages)
         for page in self.pages:
             page.name = self._unique_name(page)
@@ -222,7 +207,6 @@ class Wiki:
         return names
 
     def _unique_name(self, page: Page) -> str:
-        """The shortest command that leads to only this page."""
         slug = self._slug(page)
         by_path = slugify(page.path.removesuffix(".md").removesuffix("/README"))
         for name in (slug, *self._qualified_names(page), by_path):
@@ -246,7 +230,7 @@ class Wiki:
         k = key(word)
         if pages := self._find(k, None):
             return pages
-        for prefix in self.prefixes:  # ak-<any other command>, among the pages of that section only
+        for prefix in self.prefixes:
             start = key(prefix) + "-"
             if k.startswith(start) and (pages := self._find(k.removeprefix(start), prefix)):
                 return pages
@@ -259,11 +243,9 @@ class Wiki:
         return []
 
     def suggest(self, word: str) -> str | None:
-        """The command that is very close to `word`, if any."""
         word = slugify(word)
         if len(word) < 3:
             return None
-        # Both as written and in the singular: typos happen in either.
         known = {w: key(w) for w in RESERVED}
         for index in (self.extras, self.titles, self.qualified, self.parts):
             for k in index:
@@ -278,7 +260,6 @@ class Wiki:
         return pages[0].name if len(pages) == 1 else self._shown[k]
 
     def search(self, text: str, limit: int = 25) -> list[Page]:
-        """For autocomplete: best matches first, wiki order within equal matches."""
         text = text.lower().strip().removeprefix("?")
         found = self.lookup(text)
 

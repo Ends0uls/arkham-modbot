@@ -1,216 +1,121 @@
 # modbot
 
-A Discord bot that links pages of the [Batman: Arkham Modding Wiki](https://wiki.arkhammodding.dev).
-Someone asks how meshes work, you reply to them with `?mesh`, and the bot answers them with the page.
+Discord bot for the [Batman: Arkham Modding Wiki](https://wiki.arkhammodding.dev). Someone asks how meshes work, you reply with `?mesh`, they get the page.
 
-Every page in the wiki's `Pages/SUMMARY.md` is a command. There is no separate list to maintain: a new page on the
-wiki is a new command in Discord.
+Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wiki adds a command. Nothing to maintain here.
 
 ## Commands
 
-Everyone can use all of them.
-
-| Command | What it does |
+| | |
 | --- | --- |
-| `?mesh` | Links the page. As a reply to someone, the bot answers that person's message. |
-| `?wiki` or `?guides` | Lists all pages and their commands |
-| `/wiki <name>` | Links a page, with autocomplete on page titles |
-| `/wikilist` | Lists all pages and their commands, visible only to you |
-| `/wikireload` | Checks the wiki for changes right now. Once per 60 seconds for the whole bot. |
-| A plain question | Only in the channels in `AUTO_REPLY_CHANNEL_IDS`, see below |
+| `?mesh` | link a page. Use it as a reply and the bot answers that person instead of you |
+| `?wiki`, `?guides` | list everything |
+| `/wiki <name>` | same as `?name`, with autocomplete |
+| `/wikilist` | list everything, only you see it |
+| `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
 
-- An unknown `?word` is ignored, unless it is very close to a real command: "Did you mean `?meshes`?"
-- Text after a command is fine: `?mesh this should help`.
-- The bot never pings anyone, not even the person it replies to.
-- Each user has a short cooldown. `?` commands during the cooldown are ignored.
+Titles get slugified (`Adding Skins` is `?adding-skins`), singular and plural both work, and so do most keywords (`?lod`, `?pose`, `?install`). Put the section in front if you need to be specific: `?ak-meshes`. If something matches more than one page you get a list.
 
-## How pages become commands
-
-| Kind | Example |
-| --- | --- |
-| The title | `Adding Skins` is `?adding-skins` |
-| Singular and plural | `?mesh` and `?meshes` are the same |
-| Parts of a title | `Displacement/Morphs` is also `?displacement` and `?morphs` |
-| Key words | `Showcase Pose` is also `?pose`. Filler words are left out. |
-| With the section in front | `?ak-meshes` for Batman: Arkham Knight. Works with all of the above. |
-
-**Several matches.** If a word leads to several pages, the bot replies with the list and the exact command for each:
-`?rain` gives `?meshes-rain` and `?knights-shading-rain`. A full title goes before a mere key word, so `?mesh` is the
-page Meshes and not every page with "mesh" in its title.
-
-**Hidden pages.** Pages that `.siteignore` excludes or hides get no command. Pages hidden with `hidden: true` at the
-top of the page itself still do, because `SUMMARY.md` does not show that. Add a `hide:` line to `.siteignore` to leave
-them out.
-
-To see every command, the links, and all words with several matches:
+To see every command and what clashes:
 
 ```sh
 docker compose run --rm modbot python -m modbot.listing
 ```
 
-Changes go live within about 10 minutes: the bot checks every 5, and GitHub caches files for up to 5 more. That cache
-also applies to `/wikireload`. The link itself works once the wiki's own build has finished.
+Pages hidden in `.siteignore` are skipped. `hidden: true` in a page's front matter isn't, since that doesn't show up in `SUMMARY.md`.
 
-If GitHub is down or `SUMMARY.md` is unusable, the bot keeps using the last good list, also after a restart.
+Wiki changes take up to 10 minutes or so (5 min polling plus GitHub's own cache, which `/wikireload` can't skip either). If GitHub is down it keeps using the last good copy.
 
-## For wiki editors: extra commands (optional)
+## Auto replies
 
-The bot needs no page for this. If you want extra commands, create `Pages/bot-commands.md`, in GitBook or on GitHub,
-with this table. [`examples/bot-commands.md`](examples/bot-commands.md) is a working example.
+In channels listed in `AUTO_REPLY_CHANNEL_IDS` it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things. Scores go to the log, message text doesn't:
+
+```
+Question 1234 in channel 5678: answered with 1 (adding-skins 1.00, skin-showcase 0.50)
+```
+
+Too chatty? Raise `AUTO_REPLY_MIN_SCORE`. Missing obvious questions? Add trigger phrases (below) rather than lowering it.
+
+## Extra commands
+
+Optional. Wiki editors can add a `Pages/bot-commands.md` with a table like this, in GitBook or by hand:
 
 | Page | Extra commands | Trigger phrases |
 | --- | --- | --- |
 | [Adding Skins](https://wiki.arkhammodding.dev/batman-arkham-knight/adding-skins) | suit, slot | add a character variant |
 
-- **Page:** a link to the page. Its title also works if no other page has the same title.
-- **Extra commands:** go before all automatic ones. Separate them with commas.
-- **Trigger phrases:** help the bot recognise questions. Separate them with commas.
-- A row with a mistake is skipped. `/wikireload` and the log say what is wrong with it.
+These win over the generated ones. Broken rows get skipped, `/wikireload` tells you which. There's a full example in [`examples/`](examples/bot-commands.md).
 
-A page made in GitBook is added to `SUMMARY.md`, so it would also appear on the website. To prevent that, add the line
-`bot-commands.md` to `.siteignore`. The bot still reads it.
+GitBook adds new pages to `SUMMARY.md`, so put `bot-commands.md` in `.siteignore` if you don't want it on the site. The bot reads it either way.
 
-## Answering questions
+## Setup
 
-In the channels in `AUTO_REPLY_CHANNEL_IDS`, and their threads and forum posts, the bot also answers questions such as
-"How do I make a new suit slot?", with at most 3 pages.
-
-This is word matching, not AI. The message must be phrased as a request for help, and must not be about things like
-buying, unlocking or bosses. Its words are then compared with page titles and trigger phrases. The bot knows some
-synonyms, such as suit for skin and model for mesh. If the question names another game than the page's section, the
-page is left out.
-
-Every question it considers is logged with its scores, but without the text of the message:
-
-```
-Question 1234 in channel 5678: answered with 1 (adding-skins 1.00, skin-showcase 0.50)
-Question 1235 in channel 5678: below the threshold (capes 0.55)
-```
-
-If it answers too often, raise `AUTO_REPLY_MIN_SCORE`. If it misses questions, add trigger phrases, which is better
-than lowering the score.
-
-## Creating the Discord application
-
-1. Open <https://discord.com/developers/applications> and create a **New Application**.
-2. On the **Bot** page, use **Reset Token** and copy the token. It is shown only once. It goes into `.env` and
-   nowhere else.
-3. On the same page, under **Privileged Gateway Intents**, switch on **Message Content Intent**.
-   Without it the bot cannot read `?mesh` or questions, and it refuses to start with a message saying so. The other two
-   privileged intents stay off.
-4. Invite the bot with this link. Replace `YOUR_APP_ID` with the Application ID from **General Information**:
+1. Make an app at <https://discord.com/developers/applications>.
+2. **Bot** page: reset the token and copy it. That's the one you want, not the client secret under OAuth2.
+3. Same page: turn on **Message Content Intent**. The bot won't start without it.
+4. Invite it (app ID is under General Information):
 
    ```
    https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=84992
    ```
 
-   `84992` is View Channel, Send Messages, Embed Links and Read Message History. If the bot should also answer in
-   threads and forum posts, use `274877991936`, which adds Send Messages in Threads.
+   That's View Channel, Send Messages, Embed Links and Read Message History. Use `274877991936` if it should work in threads and forums too.
 
-For the IDs in `.env`, turn on **Developer Mode** in Discord (Settings > Advanced), then right-click the server or
-a channel and choose **Copy ID**.
+5. Run it:
 
-## Settings
+   ```sh
+   git clone https://github.com/Ends0uls/modbot.git ~/modbot
+   cd ~/modbot
+   cp .env.example .env
+   chmod 600 .env
+   nano .env
+   docker compose up -d --build
+   docker compose logs -f
+   ```
 
-All settings are in `.env`. Start from `.env.example`.
+You want to see `Connected as ...` in the log, and `healthy` in `docker compose ps` after a minute.
 
-| Variable | Default | Meaning |
+For server and channel IDs, turn on Developer Mode in Discord and right-click > Copy ID.
+
+## Config
+
+Everything's in `.env`. Run `docker compose up -d` after changing it, `restart` doesn't reload it.
+
+| Variable | Default | |
 | --- | --- | --- |
-| `DISCORD_TOKEN` | required | The bot token |
-| `GUILD_IDS` | required unless `SYNC_GLOBAL=true` | Servers that get the slash commands, comma-separated: `test_id,real_id` |
-| `SYNC_GLOBAL` | `false` | `true` registers the slash commands in every server the bot is in, instead of only `GUILD_IDS` |
-| `AUTO_REPLY_CHANNEL_IDS` | empty: nowhere | Channels where the bot answers questions, comma-separated. They can be in different servers. |
-| `AUTO_REPLY_MIN_SCORE` | `0.65` | How sure it must be to answer, from 0.1 to 1 |
-| `AUTO_REPLY_COOLDOWN_SECONDS` | `60` | At most one answer to a question per channel in this time |
-| `GUIDES_REPO` | `TheDoctor15/Batman-Arkham-Modding-Wiki` | GitHub repository of the wiki. Must be public. |
-| `GUIDES_BRANCH` | `main` | Branch |
-| `WIKI_URL` | `https://wiki.arkhammodding.dev` | Address of the website |
-| `OVERRIDES_PATH` | `Pages/bot-commands.md` | The optional page with extra commands |
-| `REFRESH_MINUTES` | `5` | How often to check for changes, at least 1 |
-| `COOLDOWN_SECONDS` | `3` | Per-user cooldown for commands, `0` turns it off |
-| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `DISCORD_TOKEN` | | required |
+| `GUILD_IDS` | | servers that get the slash commands, comma-separated. Required unless `SYNC_GLOBAL` is on. `?` commands work everywhere regardless |
+| `SYNC_GLOBAL` | `false` | register slash commands in every server instead |
+| `AUTO_REPLY_CHANNEL_IDS` | | comma-separated, any server. Includes their threads. Empty = off |
+| `AUTO_REPLY_MIN_SCORE` | `0.65` | 0.1 to 1 |
+| `AUTO_REPLY_COOLDOWN_SECONDS` | `60` | per channel |
+| `GUIDES_REPO` | `TheDoctor15/Batman-Arkham-Modding-Wiki` | has to be public |
+| `GUIDES_BRANCH` | `main` | |
+| `WIKI_URL` | `https://wiki.arkhammodding.dev` | |
+| `OVERRIDES_PATH` | `Pages/bot-commands.md` | |
+| `REFRESH_MINUTES` | `5` | minimum 1 |
+| `COOLDOWN_SECONDS` | `3` | per user, 0 = off |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 
-`GUILD_IDS` only decides where slash commands appear. `?` commands work in every server the bot is in.
+## Updating
 
-`compose.yml` sets `CACHE_DIR` to `/cache`, the volume with the last good page list.
+`./update.sh` shows the incoming diff, asks, then pulls and rebuilds.
 
-After changing `.env`, run `docker compose up -d`. A plain `docker compose restart` does not read it again.
+## If it breaks
 
-## Deploying
+Docker doesn't restart unhealthy containers, so the bot exits on its own (code 70) if it hangs or loses Discord for 10 minutes, or if the refresh loop stops for 20. Compose brings it back up. If you keep seeing `No sign of life from the ... loop`, check the network.
 
-```sh
-git clone https://github.com/YOUR_NAME/modbot.git ~/modbot
-cd ~/modbot
-cp .env.example .env
-chmod 600 .env
-nano .env
-docker compose up -d --build
-docker compose logs -f
-```
+- `Discord rejected the token`: wrong token, see step 2
+- `The Message Content intent is off`: step 3
+- `Could not sync slash commands`: wrong ID in `GUILD_IDS`, or the bot isn't in that server
+- `Pages/SUMMARY.md does not exist`: check `GUIDES_REPO` and `GUIDES_BRANCH`
+- `Missing permissions to answer in channel`: channel overrides, probably
 
-The log should show `Slash commands synced`, `Loaded … pages from GitHub` and `Connected as …`. Ctrl+C leaves
-the log, the bot keeps running. After about a minute, `docker compose ps` should say `healthy`.
-
-### Updating
-
-```sh
-cd ~/modbot
-./update.sh
-```
-
-It shows the incoming commits and the full diff, and asks before it applies them and rebuilds. Nothing is deployed
-automatically. It applies exactly the commit it showed you, even if something newer was pushed in the meantime.
-
-### Health and self-healing
-
-While connected to Discord, the bot touches `/tmp/heartbeat` every minute. The container turns `unhealthy` when that
-file is older than about 3 minutes. Docker only reports this and does not restart the container.
-
-So the bot restarts itself: a watchdog thread ends the process with exit code 70, and `restart: unless-stopped` starts
-it again. This happens when
-
-- there was no heartbeat for 10 minutes: the bot hangs, or cannot reach Discord, or
-- the refresh loop did not run for 3 intervals plus 5 minutes, which is 20 minutes by default.
-
-GitHub being down is not a reason to restart. The log then says `No sign of life from the … loop`.
-
-### Container
-
-No ports, no host mounts, no Docker socket, its own network, a non-root user, a read-only file system, no
-capabilities, and limits on memory, CPU and processes. The only writable places are the `cache` volume and a small
-in-memory `/tmp`.
-
-### Troubleshooting
-
-| Log message | Fix |
-| --- | --- |
-| `Discord rejected the token` | Reset the token in the developer portal and update `.env` |
-| `The Message Content intent is off` | See step 3 of creating the application |
-| `Could not sync slash commands` | Check that ID in `GUILD_IDS`, and invite the bot to that server again with the link above. Other servers are not affected. |
-| `Could not fetch Pages/SUMMARY.md` | GitHub is unreachable. The bot keeps the last good list and tries again. |
-| `Pages/SUMMARY.md does not exist` | Check `GUIDES_REPO` and `GUIDES_BRANCH` |
-| `No sign of life from the … loop` | The bot restarted itself. If it keeps happening, check the network. |
-| `Missing permissions to answer in channel` | Give the bot the four permissions in that channel |
-
-## Development
-
-Run the tests on the same base image as production:
+## Tests
 
 ```sh
 docker build --target test -t modbot:test .
 docker run --rm modbot:test
 ```
 
-| File | Contents |
-| --- | --- |
-| `modbot/wiki.py` | `SUMMARY.md` and `.siteignore` to pages, links and commands |
-| `modbot/overrides.py` | The optional table with extra commands |
-| `modbot/questions.py` | Matching plain-language questions, synonyms |
-| `modbot/store.py` | Fetching from GitHub and the cache on disk |
-| `modbot/bot.py` | Everything Discord |
-| `modbot/watchdog.py` | Ends the process when a loop stalls |
-| `modbot/listing.py` | Prints all commands |
-| `tests/fixtures/` | The wiki's real `SUMMARY.md` and `.siteignore` of 2026-12-06 |
-
-Links follow the rules in the wiki's `Builder/build.py`. That builder can also take other URLs from a
-`slug-map.json` or `sitemap-pages.xml` in `Pages/`. The wiki has neither, and the bot does not support them.
+`tests/fixtures` has a real copy of the wiki's `SUMMARY.md`. URLs follow the wiki's `Builder/build.py`, so if that changes, `page_url` in `modbot/wiki.py` has to as well. Its `slug-map.json` and `sitemap-pages.xml` overrides aren't supported, the wiki doesn't use them.

@@ -26,7 +26,7 @@ def test_singular(plural, expected):
     assert singular(plural) == expected
 
 
-@pytest.mark.parametrize("path, url", [  # each of these was opened on the live site
+@pytest.mark.parametrize("path, url", [  # checked against the live site
     ("README.md", "/"),
     ("discord.md", "/discord"),
     ("getting-started/README.md", "/getting-started"),
@@ -56,7 +56,7 @@ def test_real_summary(wiki):
     ("skin", ["adding-skins", "skin-showcase"]),
     ("ak-guides", ["ak-guides"]), ("guides", []), ("wiki", []),
     ("textures", []), ("aa-mesh", []), ("ak-", []), ("-", []), ("", []),
-    # These belong to other bots
+    # other bots' commands
     ("ban", []), ("help", []), ("level", []), ("list", []), ("commands", []), ("play", []),
 ])
 def test_lookup(wiki, word, expected):
@@ -74,7 +74,6 @@ def test_collision_between_sections(full_wiki):
 
 
 def test_title_beats_a_key_word_of_another_section(full_wiki):
-    # "Importing a mesh" (Asylum) contains the word too
     assert [p.title for p in full_wiki.lookup("mesh")] == ["Meshes"]
     assert [p.title for p in full_wiki.lookup("aa-mesh")] == ["Importing a mesh"]
 

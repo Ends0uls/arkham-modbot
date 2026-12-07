@@ -52,8 +52,7 @@ def main() -> int:
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
-    # The libraries stay at INFO even when LOG_LEVEL=DEBUG: their debug output
-    # includes full gateway and HTTP payloads.
+    # discord.py dumps whole gateway payloads at DEBUG, keep it at INFO
     discord.utils.setup_logging(level=max(logging.INFO, logging.getLevelName(config.log_level)), root=True)
     logging.getLogger("modbot").setLevel(config.log_level)
     return asyncio.run(run(config))

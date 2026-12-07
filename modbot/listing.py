@@ -1,4 +1,4 @@
-"""Prints every command generated from the live wiki: python -m modbot.listing"""
+"""Dump every command the live wiki generates: python -m modbot.listing"""
 
 import asyncio
 import os
@@ -35,7 +35,7 @@ def describe(wiki: Wiki) -> str:
 
 
 def main() -> int:
-    # No token needed: this only talks to GitHub.
+    # dummy token, this only hits GitHub
     config = load_config({"DISCORD_TOKEN": "-", "GUILD_IDS": "1", **{k: v for k, v in os.environ.items() if v}})
     with tempfile.TemporaryDirectory() as empty:
         store = WikiStore(config.source_url, config.overrides_path, config.wiki_url, Path(empty))

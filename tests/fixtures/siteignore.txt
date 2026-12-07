@@ -1,0 +1,9 @@
+# One rule per line. Paths are relative to the docs repository.
+#   hide: path   build it (reachable by URL), but leave it out of the sidebar and search
+#   path         do not build it at all
+#   !path        undo an earlier rule
+# A trailing slash means a whole directory. * and ? are wildcards.
+
+hide: batman-arkham-asylum/
+hide: batman-arkham-city-and-origins/
+hide: basics/

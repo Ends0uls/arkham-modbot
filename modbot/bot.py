@@ -1,0 +1,336 @@
+"""The Discord side: ?commands, slash commands, answers to questions, background loops."""
+
+import logging
+import math
+import re
+import time
+from pathlib import Path
+
+import discord
+from discord import app_commands
+from discord.ext import tasks
+
+from .config import Config
+from .questions import pick
+from .store import WikiStore
+from .watchdog import Watchdog
+from .wiki import RESERVED, Page, Wiki
+
+log = logging.getLogger(__name__)
+
+HEARTBEAT_FILE = Path("/tmp/heartbeat")  # the Dockerfile HEALTHCHECK reads this path
+HEARTBEAT_LIMIT = 10 * 60  # also how long the bot may be disconnected from Discord
+RELOAD_COOLDOWN = 60
+PREFIX_RE = re.compile(r"\?([a-z0-9_-]{1,100})(?=\s|$)", re.IGNORECASE)
+COLOUR = 0xFF7B19  # the wiki's accent colour
+PAGE_CHARS = 3500
+MAX_LISTS = 5
+MAX_MATCHES = 10
+
+
+class Cooldown:
+    def __init__(self, seconds: float, clock=time.monotonic):
+        self._seconds = seconds
+        self._clock = clock
+        self._last: dict[int, float] = {}
+
+    def remaining(self, key: int = 0) -> float:
+        return max(0.0, self._last.get(key, -math.inf) + self._seconds - self._clock())
+
+    def hit(self, key: int = 0) -> bool:
+        """True if there is no cooldown, which also starts a new one."""
+        now = self._clock()
+        self._last = {k: t for k, t in self._last.items() if now - t < self._seconds}
+        if key in self._last:
+            return False
+        self._last[key] = now
+        return True
+
+
+def link(page: Page) -> str:
+    title = page.title.replace("[", "(").replace("]", ")")
+    return f"[{discord.utils.escape_markdown(title)}]({page.url})"
+
+
+def page_embed(page: Page) -> discord.Embed:
+    body = f"{discord.utils.escape_markdown(page.crumb)}\n" if page.crumb else ""
+    return discord.Embed(title=page.title[:256], url=page.url, description=body + page.url, colour=COLOUR)
+
+
+def matches_embed(title: str, pages: list[Page]) -> discord.Embed:
+    lines = []
+    for page in pages[:MAX_MATCHES]:
+        crumb = f"\n{discord.utils.escape_markdown(page.crumb)}" if page.crumb else ""
+        lines.append(f"**{link(page)}** `?{page.name}`{crumb}")
+    if len(pages) > MAX_MATCHES:
+        lines.append(f"…and {len(pages) - MAX_MATCHES} more")
+    return discord.Embed(title=title, description="\n".join(lines)[:4096], colour=COLOUR)
+
+
+def answer_embed(word: str, pages: list[Page]) -> discord.Embed:
+    return page_embed(pages[0]) if len(pages) == 1 else matches_embed(f"Pages for “{word[:100]}”", pages)
+
+
+def list_embeds(wiki: Wiki) -> list[discord.Embed]:
+    """All commands in wiki order, split over as many embeds as needed. One is sent per message."""
+    if not wiki.pages:
+        return [discord.Embed(title="Wiki pages", description="No pages are loaded right now.", colour=COLOUR)]
+    texts, text, section = [], "", None
+    for page in wiki.pages:
+        line = f"`?{page.name}` {discord.utils.escape_markdown(page.title)}"
+        if page.extras:
+            line += " (also " + ", ".join(f"`{w}`" for w in page.extras[:8]) + ")"
+        if page.section != section:
+            section = page.section
+            line = f"\n**{discord.utils.escape_markdown(section or 'Other')}**\n{line}"
+        if text and len(text) + len(line) + 1 > PAGE_CHARS:
+            texts.append(text)
+            text = ""
+        text += line + "\n"
+    texts.append(text)
+    if len(texts) > MAX_LISTS:
+        texts = texts[:MAX_LISTS]
+        texts[-1] += "…and more: use `/wiki` to search."
+    total = len(texts)
+    return [
+        discord.Embed(title="Wiki pages" if total == 1 else f"Wiki pages ({i}/{total})",
+                      description=text, colour=COLOUR)
+        for i, text in enumerate(texts, 1)
+    ]
+
+
+def reply_target(message: discord.Message, bot_id: int) -> discord.MessageReference:
+    """The message the page should answer: the one replied to, or else the command itself."""
+    own = message.to_reference(fail_if_not_exists=False)
+    ref = message.reference
+    if message.type is not discord.MessageType.reply or ref is None or ref.message_id is None:
+        return own
+    if isinstance(ref.resolved, discord.DeletedReferencedMessage):
+        return own
+    if isinstance(ref.resolved, discord.Message) and ref.resolved.author.id in (message.author.id, bot_id):
+        return own
+    return discord.MessageReference(
+        message_id=ref.message_id, channel_id=ref.channel_id, guild_id=ref.guild_id, fail_if_not_exists=False)
+
+
+class ModBot(discord.Client):
+    def __init__(self, config: Config, store: WikiStore):
+        # Only what is needed. message_content is privileged: it must also be
+        # switched on in the Discord developer portal.
+        intents = discord.Intents(guilds=True, guild_messages=True, message_content=True)
+        # Otherwise every start logs warnings about missing voice libraries.
+        discord.VoiceClient.warn_nacl = discord.VoiceClient.warn_dave = False
+        super().__init__(
+            intents=intents,
+            allowed_mentions=discord.AllowedMentions.none(),  # covers every message, replies included
+            max_messages=None,
+            member_cache_flags=discord.MemberCacheFlags.none(),
+            chunk_guilds_at_startup=False,
+        )
+        self.config = config
+        self.store = store
+        self.cooldown = Cooldown(config.cooldown_seconds)
+        self.auto_cooldown = Cooldown(config.auto_reply_cooldown_seconds)
+        self.reload_cooldown = Cooldown(RELOAD_COOLDOWN)
+        self.watchdog = Watchdog({
+            "heartbeat": HEARTBEAT_LIMIT,
+            "refresh": 3 * config.refresh_minutes * 60 + 300,
+        })
+        self.online = False
+        self.tree = app_commands.CommandTree(self)
+        self._add_slash_commands()
+        self.refresh_loop.change_interval(minutes=config.refresh_minutes)
+
+    # ---- startup and background work ----
+
+    async def setup_hook(self) -> None:
+        self.store.load_cache()
+        self.refresh_loop.start()
+        self.heartbeat_loop.start()
+        self.watchdog.start()
+        await self._sync_commands()
+
+    async def _sync_commands(self) -> None:
+        """Register in the listed servers or globally, and clear the other, or commands would show up twice."""
+        guilds = [discord.Object(i) for i in sorted(self.config.guild_ids)]
+        if not self.config.sync_global:
+            for guild in guilds:
+                self.tree.copy_global_to(guild=guild)
+            self.tree.clear_commands(guild=None)
+        for guild in guilds:
+            await self._sync(guild)
+        await self._sync(None)
+
+    async def _sync(self, guild: discord.abc.Snowflake | None) -> None:
+        """A failure is only logged, so one server cannot keep the others from getting their commands."""
+        where = f"to guild {guild.id}" if guild else "globally"
+        try:
+            await self.tree.sync(guild=guild)
+        except discord.Forbidden:
+            log.error("Could not sync slash commands %s: is the bot in that server, invited with the "
+                      "applications.commands scope?", where)
+        except (discord.HTTPException, app_commands.AppCommandError) as exc:
+            log.error("Could not sync slash commands %s: %s", where, exc)
+        else:
+            if self.tree.get_commands(guild=guild):  # not when it only cleared old ones
+                log.info("Slash commands synced %s", where)
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        # Invited only after the bot was started: the sync at startup was refused.
+        if guild.id in self.config.guild_ids and not self.config.sync_global:
+            await self._sync(guild)
+
+    @tasks.loop(minutes=5)
+    async def refresh_loop(self) -> None:
+        try:
+            await self.store.refresh()
+        except Exception:  # a bug here must not end the loop
+            log.exception("Unexpected error while refreshing the page list")
+        # GitHub being down is not a stall: the loop ran.
+        self.watchdog.beat("refresh")
+
+    @tasks.loop(minutes=1)
+    async def heartbeat_loop(self) -> None:
+        self.beat()
+
+    def beat(self) -> None:
+        # No heartbeat while disconnected: first the container turns unhealthy,
+        # then the watchdog ends the process.
+        if not self.online:
+            return
+        self.watchdog.beat("heartbeat")
+        try:
+            HEARTBEAT_FILE.touch()
+        except OSError as exc:
+            log.error("Could not write the heartbeat: %s", exc)
+
+    async def on_ready(self) -> None:
+        log.info("Connected as %s in %d server(s)", self.user, len(self.guilds))
+        self.online = True
+        self.beat()
+
+    async def on_resumed(self) -> None:
+        self.online = True
+        self.beat()
+
+    async def on_disconnect(self) -> None:
+        self.online = False
+
+    # ---- messages ----
+
+    async def on_message(self, message: discord.Message) -> None:
+        if message.author.bot or message.webhook_id or message.guild is None:
+            return
+        if match := PREFIX_RE.match(message.content):
+            await self._prefix_command(message, match)
+        elif self._auto_reply_here(message.channel):
+            await self._answer_question(message)
+
+    async def _prefix_command(self, message: discord.Message, match: re.Match) -> None:
+        word = match[1].lower()
+        wiki = self.store.wiki
+        own = message.to_reference(fail_if_not_exists=False)
+        if word in RESERVED:
+            replies = [(own, {"embed": embed}) for embed in list_embeds(wiki)]
+        elif pages := wiki.lookup(word):
+            replies = [(reply_target(message, self.user.id), {"embed": answer_embed(word, pages)})]
+        elif message.content.strip() == match[0] and (close := wiki.suggest(word)):
+            # Only for a lone "?word", so ordinary sentences never trigger it.
+            replies = [(own, {"content": f"Did you mean `?{close}`?"})]
+        else:
+            return
+        if self.cooldown.hit(message.author.id):
+            await self._send(message.channel, replies)
+
+    def _auto_reply_here(self, channel) -> bool:
+        # parent_id: threads and forum posts count as their channel.
+        ids = self.config.auto_reply_channel_ids
+        return channel.id in ids or getattr(channel, "parent_id", None) in ids
+
+    async def _answer_question(self, message: discord.Message) -> None:
+        matches = self.store.matcher.match(message.content)
+        if not matches:
+            return
+        chosen = pick(matches, self.config.auto_reply_min_score)
+        if not chosen:
+            outcome = "below the threshold"
+        elif not self.auto_cooldown.hit(getattr(message.channel, "parent_id", None) or message.channel.id):
+            outcome = "channel cooldown"
+        else:
+            outcome = f"answered with {len(chosen)}"
+        # The scores, not the message: what people write does not belong in the log.
+        log.info("Question %s in channel %s: %s (%s)", message.id, message.channel.id, outcome,
+                 ", ".join(f"{m.page.name} {m.score:.2f}" for m in matches[:5]))
+        if outcome.startswith("answered"):
+            embed = matches_embed("This might help", [m.page for m in chosen])
+            await self._send(message.channel, [(message.to_reference(fail_if_not_exists=False), {"embed": embed})])
+
+    @staticmethod
+    async def _send(channel, replies) -> None:
+        try:
+            for reference, content in replies:
+                await channel.send(reference=reference, **content)
+        except discord.Forbidden:
+            log.warning("Missing permissions to answer in channel %s", channel.id)
+        except discord.HTTPException as exc:
+            log.error("Could not answer in channel %s: %s", channel.id, exc)
+
+    # ---- slash commands ----
+
+    def _add_slash_commands(self) -> None:
+        @self.tree.command(name="wiki", description="Link a page of the modding wiki")
+        @app_commands.describe(name="Which page")
+        @app_commands.guild_only()
+        async def wiki(interaction: discord.Interaction, name: str) -> None:
+            await self.slash_wiki(interaction, name)
+
+        @wiki.autocomplete("name")
+        async def complete(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+            return [app_commands.Choice(name=p.label[:100], value=p.name) for p in self.store.wiki.search(current)]
+
+        @self.tree.command(name="wikilist", description="List all wiki pages and their commands")
+        @app_commands.guild_only()
+        async def wikilist(interaction: discord.Interaction) -> None:
+            await self.slash_list(interaction)
+
+        @self.tree.command(name="wikireload", description="Check the wiki for new pages right now")
+        @app_commands.guild_only()
+        async def wikireload(interaction: discord.Interaction) -> None:
+            await self.slash_reload(interaction)
+
+    async def _on_cooldown(self, interaction: discord.Interaction) -> bool:
+        if self.cooldown.hit(interaction.user.id):
+            return False
+        await interaction.response.send_message("Slow down a little, try again in a few seconds.", ephemeral=True)
+        return True
+
+    async def slash_wiki(self, interaction: discord.Interaction, name: str) -> None:
+        if await self._on_cooldown(interaction):
+            return
+        word = name.strip().removeprefix("?")
+        if pages := self.store.wiki.lookup(word):
+            await interaction.response.send_message(embed=answer_embed(word, pages))
+            return
+        close = self.store.wiki.suggest(word)
+        hint = f"Did you mean `{close}`?" if close else "Use `/wikilist` to see all of them."
+        await interaction.response.send_message(f"There is no page with that name. {hint}", ephemeral=True)
+
+    async def slash_list(self, interaction: discord.Interaction) -> None:
+        if await self._on_cooldown(interaction):
+            return
+        first, *rest = list_embeds(self.store.wiki)
+        await interaction.response.send_message(embed=first, ephemeral=True)
+        for embed in rest:
+            await interaction.followup.send(embed=embed, ephemeral=True)
+
+    async def slash_reload(self, interaction: discord.Interaction) -> None:
+        if not self.reload_cooldown.hit():
+            seconds = math.ceil(self.reload_cooldown.remaining())
+            await interaction.response.send_message(
+                f"The wiki was just reloaded. Try again in {seconds} s.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        log.info("Reload requested by user %s", interaction.user.id)
+        result = await self.store.refresh(force=True)
+        text = f"{'✅' if result.ok else '❌'} {result.message}"
+        await interaction.followup.send(text if len(text) <= 1900 else text[:1900] + "…", ephemeral=True)

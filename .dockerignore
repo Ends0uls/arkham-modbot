@@ -1,0 +1,8 @@
+# Allowlist: nothing else (.env, .git) can end up in the image.
+*
+!modbot/
+!tests/
+!examples/
+!requirements.txt
+!requirements-dev.txt
+**/__pycache__

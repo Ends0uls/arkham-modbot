@@ -12,7 +12,8 @@ from .config import Config
 from .questions import pick
 from .store import WikiStore
 from .watchdog import Watchdog
-from .wiki import RESERVED, Page, Wiki
+from .dlc import ALL, Dlc, DlcList
+from .wiki import RESERVED, Collection, Page, Wiki
 
 log = logging.getLogger(__name__)
 
@@ -64,14 +65,44 @@ def matches_embed(title: str, pages: list[Page]) -> discord.Embed:
     return discord.Embed(title=title, description="\n".join(lines)[:4096], colour=COLOUR)
 
 
-def answer_embed(word: str, pages: list[Page]) -> discord.Embed:
+def collection_embed(collection: Collection) -> discord.Embed:
+    embed = matches_embed(collection.title or collection.name.replace("-", " ").capitalize(), collection.pages)
+    if collection.description:
+        embed.description = f"{collection.description}\n\n{embed.description}"[:4096]
+    return embed
+
+
+def answer_embed(word: str, pages: list[Page], wiki: Wiki | None = None) -> discord.Embed:
+    if wiki and (collection := wiki.collection(word)):
+        return collection_embed(collection)
     return page_embed(pages[0]) if len(pages) == 1 else matches_embed(f"Pages for “{word[:100]}”", pages)
+
+
+def dlc_line(dlc: Dlc) -> str:
+    return f"`{dlc.number}` {discord.utils.escape_markdown(dlc.name)}"
+
+
+def dlc_embed(dlc: DlcList, found: list[Dlc], title: str) -> discord.Embed:
+    lines, shown = [], 0
+    for item in found:
+        if sum(len(line) + 1 for line in lines) + len(dlc_line(item)) > PAGE_CHARS:
+            break
+        lines.append(dlc_line(item))
+        shown += 1
+    if shown < len(found):
+        lines.append(f"…and {len(found) - shown} more")
+    lines.append(f"\n[{discord.utils.escape_markdown(dlc.page.title)}]({dlc.page.url})")
+    return discord.Embed(title=title[:256], description="\n".join(lines), colour=COLOUR)
 
 
 def list_embeds(wiki: Wiki) -> list[discord.Embed]:
     if not wiki.pages:
         return [discord.Embed(title="Wiki pages", description="No pages are loaded right now.", colour=COLOUR)]
     texts, text, section = [], "", None
+    if wiki.collections:
+        text = "**Collections**\n" + "".join(
+            f"`?{c.name}` {discord.utils.escape_markdown(c.title or c.name)} ({len(c.pages)} pages)\n"
+            for c in wiki.collections.values())
     for page in wiki.pages:
         line = f"`?{page.name}` {discord.utils.escape_markdown(page.title)}"
         if page.extras:
@@ -221,7 +252,7 @@ class ModBot(discord.Client):
         if word in RESERVED:
             replies = [(own, {"embed": embed}) for embed in list_embeds(wiki)]
         elif pages := wiki.lookup(word):
-            replies = [(reply_target(message, self.user.id), {"embed": answer_embed(word, pages)})]
+            replies = [(reply_target(message, self.user.id), {"embed": answer_embed(word, pages, wiki)})]
         elif message.content.strip() == match[0] and (close := wiki.suggest(word)):
             # only a bare ?word, otherwise "?what are you doing" gets suggestions
             replies = [(own, {"content": f"Did you mean `?{close}`?"})]
@@ -272,7 +303,12 @@ class ModBot(discord.Client):
 
         @wiki.autocomplete("name")
         async def complete(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-            return [app_commands.Choice(name=p.label[:100], value=p.name) for p in self.store.wiki.search(current)]
+            wiki = self.store.wiki
+            text = current.lower().strip().removeprefix("?")
+            choices = [app_commands.Choice(name=f"{c.title or c.name} ({len(c.pages)} pages)"[:100], value=c.name)
+                       for c in wiki.collections.values() if text in c.name or text in c.title.lower()]
+            choices += [app_commands.Choice(name=p.label[:100], value=p.name) for p in wiki.search(current)]
+            return choices[:25]
 
         @self.tree.command(name="wikilist", description="List all wiki pages and their commands")
         @app_commands.guild_only()
@@ -283,6 +319,49 @@ class ModBot(discord.Client):
         @app_commands.guild_only()
         async def wikireload(interaction: discord.Interaction) -> None:
             await self.slash_reload(interaction)
+
+        @self.tree.command(name="dlc", description="DLC folder numbers: give a number for the name, a name for the number")
+        @app_commands.describe(game="Which game", search="Folder number, part of the name, or 'all'")
+        @app_commands.guild_only()
+        async def dlc(interaction: discord.Interaction, game: str, search: str = "all") -> None:
+            await self.slash_dlc(interaction, game, search)
+
+        @dlc.autocomplete("game")
+        async def complete_game(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+            return [app_commands.Choice(name=f"{d.game} ({d.page.section})"[:100], value=prefix)
+                    for prefix, d in self.store.dlc.items() if current.lower() in f"{d.game} {d.page.section}".lower()]
+
+        @dlc.autocomplete("search")
+        async def complete_dlc(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+            found = self._dlc_list(str(getattr(interaction.namespace, "game", "") or ""))
+            if found is None:
+                return []
+            items = found.items if current.strip().lower() in ALL else found.find(current)
+            return [app_commands.Choice(name=f"{d.number} {d.name}"[:100], value=d.number) for d in items[:25]]
+
+    def _dlc_list(self, game: str) -> DlcList | None:
+        game = game.strip().lower()
+        return next((d for prefix, d in self.store.dlc.items()
+                     if game in (prefix, d.game.lower(), (d.page.section or "").lower())), None)
+
+    async def slash_dlc(self, interaction: discord.Interaction, game: str, search: str) -> None:
+        if await self._on_cooldown(interaction):
+            return
+        dlc = self._dlc_list(game)
+        if dlc is None:
+            known = ", ".join(d.game for d in self.store.dlc.values()) or "none right now"
+            await interaction.response.send_message(f"No DLC list for that game. Have: {known}.", ephemeral=True)
+            return
+        search = search.strip()
+        if search.lower() in ALL:
+            embed = dlc_embed(dlc, dlc.items, f"{dlc.game} DLC folders")
+        elif found := dlc.find(search):
+            embed = dlc_embed(dlc, found, f"{dlc.game} DLC: {search[:100]}")
+        else:
+            await interaction.response.send_message(
+                f"Nothing in the {dlc.game} DLC list matches that. Try `all`.", ephemeral=True)
+            return
+        await interaction.response.send_message(embed=embed)
 
     async def _on_cooldown(self, interaction: discord.Interaction) -> bool:
         if self.cooldown.hit(interaction.user.id):
@@ -295,7 +374,7 @@ class ModBot(discord.Client):
             return
         word = name.strip().removeprefix("?")
         if pages := self.store.wiki.lookup(word):
-            await interaction.response.send_message(embed=answer_embed(word, pages))
+            await interaction.response.send_message(embed=answer_embed(word, pages, self.store.wiki))
             return
         close = self.store.wiki.suggest(word)
         hint = f"Did you mean `{close}`?" if close else "Use `/wikilist` to see all of them."

@@ -65,8 +65,53 @@ def test_same_extra_command_for_two_pages_lists_both():
 
 
 def test_page_without_a_table():
-    assert make_wiki(overrides="# Nothing here").warnings == ["no table with a 'Page' column found"]
+    assert make_wiki(overrides="# Nothing here").warnings == ["no table with a 'Page' or 'Collection' column found"]
 
 
 def test_the_overrides_page_is_not_a_command():
     assert not make_wiki("* [A](a.md)\n* [Bot commands](bot-commands.md)", "").lookup("bot-commands")
+
+
+COLLECTIONS = """
+| Collection | Title | Pages | Description |
+|---|---|---|---|
+| cape | Capes | [Character Meshes](batman-arkham-knight/meshes/character-meshes.md), [Displacement/Morphs](batman-arkham-knight/meshes/concepts/displacement-morphs.md), [Capes](batman-arkham-knight/knights-shading/specific-materials-explained/capes/README.md) | Everything you need for a cape. |
+| sound | | Audio, Nonsense | |
+| empty | | Nonsense | |
+"""
+
+
+def test_collections():
+    wiki = make_wiki(overrides=COLLECTIONS)
+    cape = wiki.collection("cape")
+    assert [p.name for p in cape.pages] == ["character-meshes", "displacement-morphs", "ak-capes"]
+    assert (cape.title, cape.description) == ("Capes", "Everything you need for a cape.")
+    assert wiki.lookup("?CAPE") == cape.pages
+    assert [p.title for p in wiki.collection("sound").pages] == ["Audio"]
+    assert wiki.collection("empty") is None
+    assert wiki.warnings == ["collection 'sound': 'Nonsense' is not a page",
+                             "collection 'empty': 'Nonsense' is not a page", "collection 'empty' has no pages"]
+
+
+def test_collections_win_over_page_names():
+    plain = make_wiki()
+    wiki = make_wiki(overrides=COLLECTIONS)
+    assert len(plain.lookup("capes")) == 1 and len(wiki.lookup("capes")) == 3
+    # the page moves to its qualified name, nothing else changes
+    renamed = {(a.name, b.name) for a, b in zip(plain.pages, wiki.pages) if a.name != b.name}
+    assert renamed == {("capes", "ak-capes")}
+    assert wiki.suggest("capse") == "cape"
+
+
+def test_collection_and_page_tables_together():
+    wiki = make_wiki(overrides=COLLECTIONS + "\n| Page | Extra commands |\n|---|---|\n| Audio | wwise |\n")
+    assert wiki.collection("cape") and wiki.lookup("wwise")[0].title == "Audio"
+
+
+def test_collection_in_an_html_table():
+    html = ('<table><tr><th>Collection</th><th>Pages</th></tr><tr><td>rain</td><td><p>'
+            '<a href="batman-arkham-knight/meshes/concepts/rain.md">Rain</a>, '
+            '<a href="https://wiki.arkhammodding.dev/batman-arkham-knight/knights-shading/concepts/rain">x</a>'
+            '</p></td></tr></table>')
+    wiki = make_wiki(overrides=html)
+    assert [p.name for p in wiki.collection("rain").pages] == ["meshes-rain", "knights-shading-rain"], wiki.warnings

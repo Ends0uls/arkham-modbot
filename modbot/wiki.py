@@ -43,6 +43,14 @@ class Page:
         return " › ".join([*([self.section] if self.section else []), *self.parents])
 
 
+@dataclass(eq=False)
+class Collection:
+    name: str  # the command
+    pages: list[Page]
+    title: str = ""
+    description: str = ""
+
+
 class IgnoreRules:
     # ported from the wiki's build.py, keep in sync
 
@@ -148,12 +156,13 @@ def title_parts(title: str) -> list[str]:
 
 
 class Wiki:
-    # Lookup order: extras, titles, qualified (ak-meshes, meshes-rain), title parts, keywords.
+    # Lookup order: collections, extras, titles, qualified (ak-meshes, meshes-rain), title parts, keywords.
     # First one that knows the word wins, and may return several pages.
 
     def __init__(self, pages: list[Page] = ()):
         self.pages = list(pages)
         self.warnings: list[str] = []
+        self.collections: dict[str, Collection] = {}
         self.extras: dict[str, list[Page]] = {}
         self.titles: dict[str, list[Page]] = {}
         self.qualified: dict[str, list[Page]] = {}
@@ -226,8 +235,21 @@ class Wiki:
             page.extras.append(word)
         return True
 
+    def add_collection(self, collection: Collection) -> bool:
+        k = key(collection.name)
+        if not k or k in RESERVED_KEYS or k in self.collections:
+            return False
+        self._shown.setdefault(k, collection.name)
+        self.collections[k] = collection
+        return True
+
+    def collection(self, word: str) -> Collection | None:
+        return self.collections.get(key(word))
+
     def lookup(self, word: str) -> list[Page]:
         k = key(word)
+        if k in self.collections:
+            return list(self.collections[k].pages)
         if pages := self._find(k, None):
             return pages
         for prefix in self.prefixes:
@@ -247,7 +269,7 @@ class Wiki:
         if len(word) < 3:
             return None
         known = {w: key(w) for w in RESERVED}
-        for index in (self.extras, self.titles, self.qualified, self.parts):
+        for index in (self.collections, self.extras, self.titles, self.qualified, self.parts):
             for k in index:
                 known[k] = known[self._shown[k]] = k
         matches = difflib.get_close_matches(word, known, n=1, cutoff=FUZZY_CUTOFF)
@@ -256,6 +278,8 @@ class Wiki:
         k = known[matches[0]]
         if k in RESERVED_KEYS:
             return matches[0]
+        if k in self.collections:
+            return self.collections[k].name
         pages = self.lookup(k)
         return pages[0].name if len(pages) == 1 else self._shown[k]
 

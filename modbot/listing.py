@@ -30,6 +30,9 @@ def describe(wiki: Wiki) -> str:
         pages = wiki.lookup(word)
         if len(pages) > 1:
             lines.append(f"?{word:<20} {', '.join(p.name for p in pages)}")
+    if wiki.collections:
+        lines.append("\n## Collections")
+        lines += [f"?{c.name:<20} {', '.join(p.name for p in c.pages)}" for c in wiki.collections.values()]
     lines += [f"WARNING {w}" for w in wiki.warnings]
     return "\n".join(lines)
 

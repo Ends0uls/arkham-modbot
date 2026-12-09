@@ -13,6 +13,7 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 | `/wiki <name>` | same as `?name`, with autocomplete |
 | `/wikilist` | list everything, only you see it |
 | `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
+| `/dlc` | DLC folder number to name and back, `all` lists them |
 
 Titles get slugified (`Adding Skins` is `?adding-skins`), singular and plural both work, and so do most keywords (`?lod`, `?pose`, `?install`). Put the section in front if you need to be specific: `?ak-meshes`. If something matches more than one page you get a list.
 
@@ -49,7 +50,23 @@ Optional. Wiki editors can add a `Pages/bot-commands.md` with a table like this,
 
 These win over the generated ones. Broken rows get skipped, `/wikireload` tells you which. There's a full example in [`examples/`](examples/bot-commands.md).
 
+### Collections
+
+Same page, second table. `?cape` then posts all three pages in one embed, with the description on top:
+
+| Collection | Title | Pages | Description |
+| --- | --- | --- | --- |
+| cape | Capes | [Character Meshes](…), [Displacement/Morphs](…), [Capes](…) | Mesh, morphs and shading for a custom cape. |
+
+Title and Description are optional. Pages can be links or plain titles/commands, comma separated. A collection beats a page with the same name, so `cape` also takes `?capes` and that page moves to `?ak-capes`.
+
 GitBook adds new pages to `SUMMARY.md`, so put `bot-commands.md` in `.siteignore` if you don't want it on the site. The bot reads it either way.
+
+## /dlc
+
+`/dlc game:AK search:401630` gives the name, `/dlc game:AK search:red hood` gives the folder number, `search:all` (or leave it out) lists the lot.
+
+It reads the "List of DLC folders" page in each game's section of the wiki, so it only knows AK right now. Add the same kind of page (a table, number first, then name) for another game and it shows up after the next refresh.
 
 ## Setup
 

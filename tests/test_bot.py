@@ -195,7 +195,7 @@ def interaction(user_id=EXPERT):
 
 
 def test_command_names(tmp_path):
-    assert {c.name for c in make_bot(tmp_path).tree.get_commands()} == {"wiki", "wikilist", "wikireload"}
+    assert {c.name for c in make_bot(tmp_path).tree.get_commands()} == {"wiki", "wikilist", "wikireload", "dlc"}
 
 
 def test_slash_wiki(tmp_path):
@@ -241,8 +241,8 @@ def test_reload_is_open_to_everyone_with_a_global_cooldown(tmp_path):
 
 
 @pytest.mark.parametrize("env, expected", [
-    ({}, {8: 3, 9: 3, None: 0}), ({"GUILD_IDS": "9"}, {9: 3, None: 0}),
-    ({"SYNC_GLOBAL": "true"}, {None: 3, 8: 0, 9: 0}), ({"SYNC_GLOBAL": "true", "GUILD_IDS": ""}, {None: 3}),
+    ({}, {8: 4, 9: 4, None: 0}), ({"GUILD_IDS": "9"}, {9: 4, None: 0}),
+    ({"SYNC_GLOBAL": "true"}, {None: 4, 8: 0, 9: 0}), ({"SYNC_GLOBAL": "true", "GUILD_IDS": ""}, {None: 4}),
 ])
 def test_commands_are_synced_to_one_place_only(tmp_path, env, expected):
     bot = make_bot(tmp_path, **env)
@@ -309,3 +309,58 @@ def test_failed_refresh_is_not_a_stall(tmp_path, outcome):
     bot.watchdog.beat = Mock()
     asyncio.run(bot.refresh_loop.coro(bot))
     bot.watchdog.beat.assert_called_once_with("refresh")
+
+
+CAPE_TABLE = ("| Collection | Pages | Description |\n|---|---|---|\n"
+              "| cape | Character Meshes, Morphs, Capes | All the cape stuff. |\n")
+
+
+def test_collection_command(tmp_path):
+    bot = make_bot(tmp_path)
+    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
+    [sent] = say(bot, message("?cape"))
+    embed = sent["embed"]
+    assert embed.title == "Cape" and embed.description.startswith("All the cape stuff.\n\n")
+    assert embed.description.count("](https://") == 3
+    assert "`?cape`" in list_embeds(bot.store.wiki)[0].description
+
+
+def slash(bot, method, *args):
+    inter = interaction()
+    asyncio.run(getattr(bot, method)(inter, *args))
+    call = inter.response.send_message.await_args
+    return call.kwargs.get("embed"), call.args[0] if call.args else None, call.kwargs.get("ephemeral", False)
+
+
+def dlc_bot(tmp_path):
+    from conftest import DLC_PAGE
+    from modbot.dlc import DlcList, dlc_pages, parse_dlc
+    bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
+    bot.store.dlc = {"ak": DlcList("AK", dlc_pages(bot.store.wiki)["ak"], parse_dlc(DLC_PAGE))}
+    return bot
+
+
+@pytest.mark.parametrize("game", ["ak", "AK", "Batman: Arkham Knight"])
+def test_dlc_number_to_name(tmp_path, game):
+    embed, _, private = slash(dlc_bot(tmp_path), "slash_dlc", game, "401630")
+    assert "`401630` Catwoman's Revenge" in embed.description and not private
+    assert "/batman-arkham-knight/useful-knowledge/list-of-dlc-folders)" in embed.description
+
+
+def test_dlc_name_to_number(tmp_path):
+    embed, _, _ = slash(dlc_bot(tmp_path), "slash_dlc", "ak", "red hood")
+    assert embed.description.startswith("`313101` Red Hood Story Pack\n")
+
+
+def test_dlc_all(tmp_path):
+    embed, _, _ = slash(dlc_bot(tmp_path), "slash_dlc", "ak", "all")
+    assert embed.title == "AK DLC folders" and embed.description.count("\n`") == 40
+
+
+@pytest.mark.parametrize("game, search, reply", [
+    ("ac", "1", "No DLC list for that game. Have: AK."),
+    ("ak", "nothing like this", "Nothing in the AK DLC list matches that. Try `all`."),
+])
+def test_dlc_not_found(tmp_path, game, search, reply):
+    embed, text, private = slash(dlc_bot(tmp_path), "slash_dlc", game, search)
+    assert embed is None and text == reply and private

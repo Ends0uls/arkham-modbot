@@ -3,13 +3,14 @@ import logging
 
 import pytest
 from aiohttp import web
-from conftest import BASE, SITEIGNORE, SUMMARY
+from conftest import BASE, DLC_PAGE, SITEIGNORE, SUMMARY
 
 from modbot import store as store_module
 from modbot.store import File, FetchError, WikiStore, http_fetch
 
 SOURCE = "https://raw.example/repo/main"
 OVERRIDES = "Pages/bot-commands.md"
+DLC = "Pages/batman-arkham-knight/useful-knowledge/list-of-dlc-folders.md"
 TABLE = "| Page | Extra commands |\n|---|---|\n| Audio | wwise |"
 
 
@@ -63,7 +64,7 @@ def test_etags(tmp_path, github):
     github.requests.clear()
     refresh(store)
     assert {path: bool(etag) for path, etag in github.requests} == {
-        "Pages/SUMMARY.md": True, ".siteignore": True, OVERRIDES: False}
+        "Pages/SUMMARY.md": True, ".siteignore": True, OVERRIDES: False, DLC: False}
     github.requests.clear()
     refresh(store, force=True)
     assert all(etag is None for _, etag in github.requests)
@@ -173,3 +174,24 @@ def test_http_fetch_against_a_real_server(monkeypatch):
             await http_fetch(base + "/good", None)
 
     asyncio.run(scenario())
+
+
+def test_dlc_list_is_loaded(tmp_path, github):
+    github.files[DLC] = DLC_PAGE
+    store = make(tmp_path, github)
+    result = refresh(store)
+    assert result.ok and "41 AK DLC" in result.message
+    assert store.dlc["ak"].find("401630")[0].name == "Catwoman's Revenge"
+    cached = make(tmp_path, github)
+    cached.load_cache()
+    assert len(cached.dlc["ak"].items) == 41
+
+
+def test_a_broken_dlc_page_does_not_block_the_rest(tmp_path, github):
+    github.files[DLC] = DLC_PAGE
+    store = make(tmp_path, github)
+    refresh(store)
+    github.files[DLC] = FetchError("HTTP 500")
+    github.files["Pages/SUMMARY.md"] = SUMMARY + "\n* [New](new.md)\n"
+    result = refresh(store)
+    assert result.ok and len(store.dlc["ak"].items) == 41 and store.wiki.lookup("new")

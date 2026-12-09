@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import aiohttp
 
+from .dlc import DlcList, dlc_pages, parse_dlc
 from .overrides import build_wiki
 from .questions import QuestionMatcher
 from .wiki import InvalidSummary, Wiki
@@ -75,6 +76,7 @@ class WikiStore:
         self.wiki_url = wiki_url
         self.wiki = Wiki()
         self.matcher = QuestionMatcher(self.wiki)
+        self.dlc: dict[str, DlcList] = {}  # "ak" -> list
         self._files: dict[str, File] = {}
         self._cache_file = cache_dir / "wiki.json"
         self._fetch = fetch
@@ -84,9 +86,18 @@ class WikiStore:
         def text(path: str) -> str:
             return files[path].text or "" if path in files else ""
 
-        wiki = build_wiki(text(SUMMARY), text(SITEIGNORE), text(self.overrides_path), self.wiki_url,
-                          self.overrides_path.removeprefix(PAGES_DIR))
+        wiki = self._build(files)
+        dlc = {prefix: DlcList(prefix.upper(), page, parse_dlc(text(PAGES_DIR + page.path)))
+               for prefix, page in dlc_pages(wiki).items()}
+        self.dlc = {prefix: d for prefix, d in dlc.items() if d.items}
         self.wiki, self.matcher, self._files = wiki, QuestionMatcher(wiki), files
+
+    def _build(self, files: dict[str, File]) -> Wiki:
+        def text(path: str) -> str:
+            return files[path].text or "" if path in files else ""
+
+        return build_wiki(text(SUMMARY), text(SITEIGNORE), text(self.overrides_path), self.wiki_url,
+                          self.overrides_path.removeprefix(PAGES_DIR))
 
     def load_cache(self) -> None:
         try:
@@ -126,6 +137,20 @@ class WikiStore:
             if files[SUMMARY].text is None:
                 return self._failed(f"{SUMMARY} does not exist in {self.source_url}")
 
+            # DLC lists are optional too, and which pages they are depends on SUMMARY.md
+            try:
+                extra = [PAGES_DIR + p.path for p in dlc_pages(self._build(files)).values()]
+            except InvalidSummary as exc:
+                return self._failed(str(exc))
+            for path, result in zip(extra, await asyncio.gather(
+                    *(self._get(p, force) for p in extra), return_exceptions=True)):
+                if isinstance(result, FetchError):
+                    log.warning("Could not fetch %s: %s. Using the previous version", path, result)
+                    result = self._files.get(path, File(None))
+                elif isinstance(result, BaseException):
+                    raise result
+                files[path] = result
+
             old_texts = {path: f.text for path, f in self._files.items()}
             if {path: f.text for path, f in files.items()} == old_texts:
                 log.debug("Page list not modified")
@@ -143,6 +168,10 @@ class WikiStore:
 
     def _summary(self, what: str) -> str:
         message = f"{what}: {len(self.wiki.pages)} pages."
+        if self.wiki.collections:
+            message += f" {len(self.wiki.collections)} collections."
+        for d in self.dlc.values():
+            message += f" {len(d.items)} {d.game} DLC."
         if self.wiki.warnings:
             message += f"\nProblems in `{self.overrides_path}`:\n" + "\n".join(
                 f"- {w}" for w in self.wiki.warnings)

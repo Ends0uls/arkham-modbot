@@ -37,7 +37,7 @@ def user(id, bot=False):
 def message(content, author=EXPERT, reply_to=None, channel=50, parent=None, **changes):
     # reply_to: author id, "unknown" or "deleted"
     fields = dict(
-        id=100, content=content, author=user(author), webhook_id=None, guild=object(),
+        id=100, jump_url=f"https://discord.com/channels/9/{channel}/100", content=content, author=user(author), webhook_id=None, guild=object(),
         channel=SimpleNamespace(id=channel, parent_id=parent, send=AsyncMock()),
         type=discord.MessageType.default, reference=None,
         to_reference=lambda **kw: discord.MessageReference(message_id=100, channel_id=channel, **kw),
@@ -150,15 +150,34 @@ def test_question_is_answered_and_its_scores_logged(tmp_path, caplog, where):
         [sent] = say(make_bot(tmp_path), message(QUESTION, **where))
     assert "/adding-skins)" in sent["embed"].description
     assert sent["reference"].message_id == 100
-    assert "adding-skins 1.00" in caplog.text and "answered with 1" in caplog.text
+    assert "/100: answered | adding-skins 0.95, skin-showcase 0.60" in caplog.text
     assert "suit slot" not in caplog.text
 
 
-def test_unsure_question_is_only_logged(tmp_path, caplog):
+@pytest.mark.parametrize("text, logged", [
+    ("why is my cape clipping through the body", "not answered (score too low) | capes 0.55"),
+    ("How do I unlock the suit?", "not answered (off topic) | adding-skins"),
+    ("did you see the new suit?", "not answered (not asking for help) | adding-skins"),
+    ("How do I replace textures?", "not answered (no match) | -"),
+])
+def test_unanswered_questions_are_logged(tmp_path, caplog, text, logged):
     with caplog.at_level(logging.INFO):
-        assert say(make_bot(tmp_path, AUTO_REPLY_MIN_SCORE="0.8"),
-                   message("How do fresnel ramps work?", channel=HELP_CHANNEL)) == []
-    assert "below the threshold (fresnel-colour-ramps 0.70" in caplog.text
+        assert say(make_bot(tmp_path), message(text, channel=HELP_CHANNEL)) == []
+    assert logged in caplog.text
+
+
+def test_only_the_top_3_are_logged(tmp_path, caplog):
+    with caplog.at_level(logging.INFO):
+        say(make_bot(tmp_path), message("How do I make materials glow?", channel=HELP_CHANNEL))
+    [line] = [r.getMessage() for r in caplog.records if "Question" in r.getMessage()]
+    assert line.partition(" | ")[2].count(",") == 2
+
+
+@pytest.mark.parametrize("text, channel", [("lol nice suit", HELP_CHANNEL), (QUESTION, 50)])
+def test_chatter_and_other_channels_are_not_logged(tmp_path, caplog, text, channel):
+    with caplog.at_level(logging.INFO):
+        assert say(make_bot(tmp_path), message(text, channel=channel)) == []
+    assert "Question" not in caplog.text
 
 
 def test_question_cooldown_is_per_channel(tmp_path, caplog):
@@ -166,7 +185,7 @@ def test_question_cooldown_is_per_channel(tmp_path, caplog):
     assert len(say(bot, message(QUESTION, channel=60))) == 1
     with caplog.at_level(logging.INFO):
         assert say(bot, message(QUESTION, channel=60, author=BEGINNER)) == []
-    assert "channel cooldown" in caplog.text
+    assert "not answered (channel cooldown) | adding-skins" in caplog.text
     assert len(say(bot, message(QUESTION, channel=70))) == 1
     assert len(say(bot, message("?mesh", channel=60))) == 1
 

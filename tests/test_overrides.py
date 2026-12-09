@@ -15,7 +15,7 @@ def test_example_file():
     assert wiki.warnings == []
     assert names(wiki.lookup("suit")) == names(wiki.lookup("skin")) == ["adding-skins"]
     assert names(wiki.lookup("start")) == ["getting-started"]
-    best = QuestionMatcher(wiki).match("Why is my cape clipping through the body?")[0]
+    best = QuestionMatcher(wiki).match("Why is my cape clipping through the body?").matches[0]
     assert (best.page.name, best.score) == ("depth-bias", 1.0)
 
 

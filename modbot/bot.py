@@ -236,20 +236,20 @@ class ModBot(discord.Client):
         return channel.id in ids or getattr(channel, "parent_id", None) in ids
 
     async def _answer_question(self, message: discord.Message) -> None:
-        matches = self.store.matcher.match(message.content)
-        if not matches:
+        question = self.store.matcher.match(message.content)
+        if question is None:
             return
-        chosen = pick(matches, self.config.auto_reply_min_score)
-        if not chosen:
-            outcome = "below the threshold"
-        elif not self.auto_cooldown.hit(getattr(message.channel, "parent_id", None) or message.channel.id):
-            outcome = "channel cooldown"
-        else:
-            outcome = f"answered with {len(chosen)}"
-        # don't log what people actually wrote
-        log.info("Question %s in channel %s: %s (%s)", message.id, message.channel.id, outcome,
-                 ", ".join(f"{m.page.name} {m.score:.2f}" for m in matches[:5]))
-        if outcome.startswith("answered"):
+        chosen = pick(question.matches, self.config.auto_reply_min_score)
+        reason = question.skip
+        if not reason and not chosen:
+            reason = "score too low" if question.matches else "no match"
+        if not reason and not self.auto_cooldown.hit(getattr(message.channel, "parent_id", None) or message.channel.id):
+            reason = "channel cooldown"
+
+        # link instead of text, so what people write doesn't end up in the log
+        top = ", ".join(f"{m.page.name} {m.score:.2f}" for m in question.matches[:3]) or "-"
+        log.info("Question %s: %s | %s", message.jump_url, f"not answered ({reason})" if reason else "answered", top)
+        if not reason:
             embed = matches_embed("This might help", [m.page for m in chosen])
             await self._send(message.channel, [(message.to_reference(fail_if_not_exists=False), {"embed": embed})])
 

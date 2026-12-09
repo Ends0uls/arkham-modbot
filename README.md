@@ -28,13 +28,16 @@ Wiki changes take up to 10 minutes or so (5 min polling plus GitHub's own cache,
 
 ## Auto replies
 
-In channels listed in `AUTO_REPLY_CHANNEL_IDS` it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things. Scores go to the log, message text doesn't:
+In channels listed in `AUTO_REPLY_CHANNEL_IDS` it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things.
+
+Everything that looks like a question gets logged with its top 3 scores, answered or not. You get a link instead of the message text:
 
 ```
-Question 1234 in channel 5678: answered with 1 (adding-skins 1.00, skin-showcase 0.50)
+Question https://discord.com/channels/...: answered | adding-skins 0.95, skin-showcase 0.60
+Question https://discord.com/channels/...: not answered (score too low) | capes 0.55
 ```
 
-Too chatty? Raise `AUTO_REPLY_MIN_SCORE`. Missing obvious questions? Add trigger phrases (below) rather than lowering it.
+`docker compose logs | grep "not answered"` shows the near misses. If it misses obvious ones, add trigger phrases (below) or synonyms in `modbot/synonyms.py` (needs a rebuild). Too chatty? Raise `AUTO_REPLY_MIN_SCORE`.
 
 ## Extra commands
 

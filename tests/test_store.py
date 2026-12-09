@@ -101,7 +101,7 @@ def test_failure_keeps_last_good_copy_in_memory_and_on_disk(tmp_path, github, ca
     good, github.files[path] = github.files[path], failure
     assert not refresh(store).ok
     assert "Keeping the last good list (78 pages)" in caplog.text
-    assert store.wiki.lookup("mesh") and store.matcher.match("how do meshes work")
+    assert store.wiki.lookup("mesh") and store.matcher.match("how do meshes work").matches
 
     restarted = make(tmp_path, github)
     restarted.load_cache()

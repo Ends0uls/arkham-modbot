@@ -2,11 +2,12 @@
 #
 #   score = (title words found in question) * (0.4 + 0.6 * (question words found in title))
 #
-# both as fractions, after dropping filler and folding synonyms.
+# both as fractions, after dropping filler and folding synonyms (synonyms.py).
 
 import re
 from dataclasses import dataclass
 
+from .synonyms import BOOST, BOOSTS, SYNONYMS
 from .wiki import Page, Wiki, title_parts
 from .words import singular
 
@@ -41,25 +42,8 @@ OFF_TOPIC = re.compile(r"""\b(?:
   | (?:start|launch|run|install|download|uninstall)\ (?:the|this|my)\ game
 )\b""", re.X)
 
-PHRASES = [
-    (r"\b(?:suit|skin|costume) slots?\b", "skin"),
-    (r"\b3d models?\b", "mesh"),
-    (r"\bin[- ]?game\b|\bin the game\b", " "),
-]
-SYNONYMS = {
-    "suit": "skin", "costume": "skin", "outfit": "skin",
-    "model": "mesh",
-    "sound": "audio", "music": "audio", "voice": "audio", "sfx": "audio",
-    "animation": "anim", "animate": "anim",
-    "material": "shading", "shader": "shading",
-    "color": "colour",
-    "anisotropic": "aniso", "anisotropy": "aniso",
-    "glow": "emissive",
-    "character": "char",
-}
-
 FILLER = """
-    a about actually again all also am an and any anybody anyone are as at be been but by can could did do does
+    3d a about actually again all also am an and any anybody anyone are as at be been but by can could did do does
     doing done down else even for from good got guys had has have hello help here hey hi how i if im in into is it
     its ive just know let like lot me mean most my need new no not now of off ok on one only or our out please
     possible really right same should so some somebody someone something stuff sure than thank thanks that the
@@ -96,7 +80,7 @@ def _stem(word: str) -> str:
     return word[:-1] if re.search(r"([b-df-hj-np-tv-z])\1$", word) else word
 
 
-_SYNONYM_STEMS = {_stem(a): _stem(b) for a, b in SYNONYMS.items()}
+_SYNONYM_STEMS = {_stem(word): _stem(group[0]) for group in SYNONYMS for word in group}
 _FILLER_STEMS = {_stem(w) for w in FILLER}
 
 
@@ -105,11 +89,12 @@ def _clean(text: str) -> str:
 
 
 def tokens(text: str) -> frozenset[str]:
-    text = _clean(text)
-    for pattern, replacement in PHRASES:
-        text = re.sub(pattern, replacement, text)
+    text = re.sub(r"\bin[- ]?game\b|\bin the game\b", " ", _clean(text))
     stems = (_stem(w) for w in re.findall(r"[a-z0-9_]+", text.replace("'", "")))
     return frozenset(_SYNONYM_STEMS.get(s, s) for s in stems if s not in _FILLER_STEMS)
+
+
+_BOOST_TOKENS = [(tokens(word), tokens(topic)) for word, topic in BOOSTS.items()]
 
 
 def _games(text: str) -> set[str]:
@@ -122,35 +107,58 @@ class Match:
     score: float
 
 
+@dataclass(frozen=True)
+class Question:
+    matches: list[Match]  # best first
+    skip: str = ""  # why it shouldn't be answered, whatever the score
+
+
 class QuestionMatcher:
     def __init__(self, wiki: Wiki):
         self._pages = []
         for page in wiki.pages:
-            variants = {tokens(t) for t in (page.title, *title_parts(page.title), *page.phrases)}
+            variants = {tokens(t) for t in (page.title, *title_parts(page.title), *page.extras, *page.phrases)}
             variants.discard(frozenset())
             if variants:
                 self._pages.append((page, variants, _games(page.section or "")))
 
-    def match(self, text: str) -> list[Match]:
+    def match(self, text: str) -> Question | None:
         text = re.sub(r"```.*?```|`[^`]*`|https?://\S+|<[^>\s]+>", " ", text[:MAX_CHARS], flags=re.S)
-        best: dict[Page, float] = {}
         asked_games = _games(text)
-        for sentence in re.split(r"[.!?\n]+(?:\s|$)|\n", text):
+        found: dict[str, dict[Page, float]] = {}  # skip reason -> scores
+        pieces = re.split(r"([.!?\n]+(?:\s|$)|\n)", text) + [""]
+        for sentence, end in zip(pieces[::2], pieces[1::2]):
             sentence = _clean(sentence)
-            if not INTENT.search(sentence) or OFF_TOPIC.search(sentence):
+            if INTENT.search(sentence):
+                skip = "off topic" if OFF_TOPIC.search(sentence) else ""
+            elif "?" in end and re.search(r"\w", sentence):
+                skip = "not asking for help"
+            else:
                 continue
-            for pattern in GAMES.values():
-                sentence = pattern.sub(" ", sentence)
-            asked = tokens(sentence)
-            if not asked:
+            best = found.setdefault(skip, {})
+            for page, score in self._scores(sentence, asked_games):
+                best[page] = max(score, best.get(page, 0))
+        for skip in ("", "off topic", "not asking for help"):
+            if skip in found:
+                ranked = sorted(found[skip].items(), key=lambda item: -item[1])
+                return Question([Match(p, round(s, 2)) for p, s in ranked], skip)
+        return None
+
+    def _scores(self, sentence: str, asked_games: set[str]):
+        for pattern in GAMES.values():
+            sentence = pattern.sub(" ", sentence)
+        asked = tokens(sentence)
+        if not asked:
+            return
+        topics = [topic for word, topic in _BOOST_TOKENS if word <= asked]
+        for page, variants, games in self._pages:
+            if asked_games and games and not asked_games & games:
                 continue
-            for page, variants, games in self._pages:
-                if asked_games and games and not asked_games & games:
-                    continue
-                score = max(self._score(asked, v) for v in variants)
-                if score > best.get(page, 0):
-                    best[page] = score
-        return [Match(p, round(s, 2)) for p, s in sorted(best.items(), key=lambda item: -item[1])]
+            score = max(self._score(asked, v) for v in variants)
+            if any(topic <= v for topic in topics for v in variants):
+                score = min(1.0, score + BOOST)
+            if score:
+                yield page, score
 
     @staticmethod
     def _score(asked: frozenset[str], title: frozenset[str]) -> float:

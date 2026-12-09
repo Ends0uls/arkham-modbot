@@ -336,7 +336,7 @@ def dlc_bot(tmp_path):
     from conftest import DLC_PAGE
     from modbot.dlc import DlcList, dlc_pages, parse_dlc
     bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
-    bot.store.dlc = {"ak": DlcList("AK", dlc_pages(bot.store.wiki)["ak"], parse_dlc(DLC_PAGE))}
+    bot.store.dlc = {"ak": DlcList("Batman: Arkham Knight", dlc_pages(bot.store.wiki)["ak"], parse_dlc(DLC_PAGE))}
     return bot
 
 
@@ -354,13 +354,22 @@ def test_dlc_name_to_number(tmp_path):
 
 def test_dlc_all(tmp_path):
     embed, _, _ = slash(dlc_bot(tmp_path), "slash_dlc", "ak", "all")
-    assert embed.title == "AK DLC folders" and embed.description.count("\n`") == 40
+    assert embed.title == "Batman: Arkham Knight DLC folders" and embed.description.count("\n`") == 40
 
 
 @pytest.mark.parametrize("game, search, reply", [
-    ("ac", "1", "No DLC list for that game. Have: AK."),
-    ("ak", "nothing like this", "Nothing in the AK DLC list matches that. Try `all`."),
+    ("ac", "1", "No DLC list for that game. Have: Batman: Arkham Knight."),
+    ("ak", "nothing like this", "Nothing in the Batman: Arkham Knight DLC list matches that. Try `all`."),
 ])
 def test_dlc_not_found(tmp_path, game, search, reply):
     embed, text, private = slash(dlc_bot(tmp_path), "slash_dlc", game, search)
     assert embed is None and text == reply and private
+
+
+def test_dlc_game_choices_show_the_full_name(tmp_path):
+    bot = dlc_bot(tmp_path)
+    [command] = [c for c in bot.tree.get_commands() if c.name == "dlc"]
+    complete = command._params["game"].autocomplete
+    for typed in ("", "ak", "arkham kn"):
+        choices = asyncio.run(complete(interaction(), typed))
+        assert [(c.name, c.value) for c in choices] == [("Batman: Arkham Knight", "ak")]

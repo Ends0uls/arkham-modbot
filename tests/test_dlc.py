@@ -6,7 +6,7 @@ from modbot.dlc import DlcList, dlc_pages, parse_dlc
 
 @pytest.fixture
 def dlc(wiki):
-    return DlcList("AK", dlc_pages(wiki)["ak"], parse_dlc(DLC_PAGE))
+    return DlcList("Batman: Arkham Knight", dlc_pages(wiki)["ak"], parse_dlc(DLC_PAGE))
 
 
 def names(found):

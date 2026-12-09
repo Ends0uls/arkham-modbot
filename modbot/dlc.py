@@ -21,7 +21,7 @@ class Dlc:
 
 @dataclass(frozen=True)
 class DlcList:
-    game: str  # "AK"
+    game: str  # "Batman: Arkham Knight"
     page: Page
     items: list[Dlc]
 

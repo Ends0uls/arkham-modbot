@@ -64,9 +64,9 @@ GitBook adds new pages to `SUMMARY.md`, so put `bot-commands.md` in `.siteignore
 
 ## /dlc
 
-`/dlc game:AK search:401630` gives the name, `/dlc game:AK search:red hood` gives the folder number, `search:all` (or leave it out) lists the lot.
+`/dlc game:Batman: Arkham Knight search:401630` gives the name, `search:red hood` gives the folder number, `search:all` (or leave it out) lists the lot.
 
-It reads the "List of DLC folders" page in each game's section of the wiki, so it only knows AK right now. Add the same kind of page (a table, number first, then name) for another game and it shows up after the next refresh.
+It reads the "List of DLC folders" page in each game's section of the wiki, so it only knows Arkham Knight right now. Add the same kind of page (a table, number first, then name) for another game and it shows up after the next refresh.
 
 ## Setup
 

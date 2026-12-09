@@ -87,7 +87,7 @@ class WikiStore:
             return files[path].text or "" if path in files else ""
 
         wiki = self._build(files)
-        dlc = {prefix: DlcList(prefix.upper(), page, parse_dlc(text(PAGES_DIR + page.path)))
+        dlc = {prefix: DlcList(page.section or prefix.upper(), page, parse_dlc(text(PAGES_DIR + page.path)))
                for prefix, page in dlc_pages(wiki).items()}
         self.dlc = {prefix: d for prefix, d in dlc.items() if d.items}
         self.wiki, self.matcher, self._files = wiki, QuestionMatcher(wiki), files

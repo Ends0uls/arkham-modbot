@@ -328,8 +328,9 @@ class ModBot(discord.Client):
 
         @dlc.autocomplete("game")
         async def complete_game(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-            return [app_commands.Choice(name=f"{d.game} ({d.page.section})"[:100], value=prefix)
-                    for prefix, d in self.store.dlc.items() if current.lower() in f"{d.game} {d.page.section}".lower()]
+            # still matches "ak" when typed, it just isn't shown
+            return [app_commands.Choice(name=d.game[:100], value=prefix)
+                    for prefix, d in self.store.dlc.items() if current.lower() in f"{prefix} {d.game}".lower()]
 
         @dlc.autocomplete("search")
         async def complete_dlc(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
@@ -342,7 +343,7 @@ class ModBot(discord.Client):
     def _dlc_list(self, game: str) -> DlcList | None:
         game = game.strip().lower()
         return next((d for prefix, d in self.store.dlc.items()
-                     if game in (prefix, d.game.lower(), (d.page.section or "").lower())), None)
+                     if game in (prefix, d.game.lower())), None)
 
     async def slash_dlc(self, interaction: discord.Interaction, game: str, search: str) -> None:
         if await self._on_cooldown(interaction):

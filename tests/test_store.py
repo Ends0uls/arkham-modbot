@@ -180,7 +180,7 @@ def test_dlc_list_is_loaded(tmp_path, github):
     github.files[DLC] = DLC_PAGE
     store = make(tmp_path, github)
     result = refresh(store)
-    assert result.ok and "41 AK DLC" in result.message
+    assert result.ok and "41 Batman: Arkham Knight DLC" in result.message
     assert store.dlc["ak"].find("401630")[0].name == "Catwoman's Revenge"
     cached = make(tmp_path, github)
     cached.load_cache()

@@ -25,7 +25,6 @@ COLOUR = 0xFF7B19  # the wiki's accent colour
 PAGE_CHARS = 3500
 MAX_LISTS = 5
 MAX_MATCHES = 10
-COLLECTIONS = "collections"  # /wiki section value
 
 
 class Cooldown:
@@ -77,6 +76,11 @@ def collection_embed(collection: Collection) -> discord.Embed:
     return embed
 
 
+def collection_choice(collection: Collection) -> app_commands.Choice[str]:
+    return app_commands.Choice(name=f"{collection_title(collection)} ({len(collection.pages)} pages)"[:100],
+                               value=collection.name)
+
+
 def answer_embed(word: str, pages: list[Page], wiki: Wiki | None = None) -> discord.Embed:
     if wiki and (collection := wiki.collection(word)):
         return collection_embed(collection)
@@ -100,14 +104,16 @@ def dlc_embed(dlc: DlcList, found: list[Dlc], title: str) -> discord.Embed:
     return discord.Embed(title=title[:256], description="\n".join(lines), colour=COLOUR)
 
 
-def list_embeds(wiki: Wiki, pages: list[Page] | None = None, title: str = "Wiki pages") -> list[discord.Embed]:
+def list_embeds(wiki: Wiki, pages: list[Page] | None = None, title: str = "Wiki pages",
+                collections: list[Collection] | None = None) -> list[discord.Embed]:
     if not wiki.pages:
         return [discord.Embed(title=title, description="No pages are loaded right now.", colour=COLOUR)]
     texts, text, section = [], "", None
-    if wiki.collections and pages is None:
+    collections = list(wiki.collections.values()) if pages is None else collections or []
+    if collections:
         text = "**Collections**\n" + "".join(
             f"`?{c.name}` {discord.utils.escape_markdown(collection_title(c))} ({len(c.pages)} pages)\n"
-            for c in wiki.collections.values())
+            for c in collections)
     for page in wiki.pages if pages is None else pages:
         line = f"`?{page.name}` {discord.utils.escape_markdown(page.title)}"
         if page.extras:
@@ -315,16 +321,15 @@ class ModBot(discord.Client):
         async def complete_page(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
             text = current.lower().strip().removeprefix("?")
             section = self._section(str(getattr(interaction.namespace, "section", "") or ""))
-            if section == COLLECTIONS:
-                return [app_commands.Choice(name=f"{collection_title(c)} ({len(c.pages)} pages)"[:100], value=c.name)
-                        for c in self.store.wiki.collections.values()
-                        if text in c.name or text in collection_title(c).lower()][:25]
             if section is None:
-                pages = self.store.wiki.search(current)
-            else:
-                pages = [p for p in self._sections()[section][1]
-                         if text in p.label.lower() or text in p.name or any(text in w for w in p.extras)]
-            return [app_commands.Choice(name=p.label[:100], value=p.name) for p in pages[:25]]
+                return [app_commands.Choice(name=p.label[:100], value=p.name)
+                        for p in self.store.wiki.search(current)]
+            # that section's collections first, then its pages
+            choices = [collection_choice(c) for c in self._collections(section)
+                       if text in c.name or text in collection_title(c).lower()]
+            choices += [app_commands.Choice(name=p.label[:100], value=p.name) for p in self._sections()[section][1]
+                        if text in p.label.lower() or text in p.name or any(text in w for w in p.extras)]
+            return choices[:25]
 
         @self.tree.command(name="wikilist", description="List all wiki pages and their commands")
         @app_commands.guild_only()
@@ -387,10 +392,11 @@ class ModBot(discord.Client):
         return True
 
     def _sections(self) -> dict[str, tuple[str, list[Page]]]:
-        found = self.store.wiki.sections()
-        if self.store.wiki.collections:
-            found[COLLECTIONS] = ("Collections", [])
-        return found
+        return self.store.wiki.sections()
+
+    def _collections(self, value: str) -> list[Collection]:
+        home = None if value == "general" else self._sections()[value][0]
+        return [c for c in self.store.wiki.collections.values() if c.section == home]
 
     def _section(self, text: str) -> str | None:
         # the value from the list, or a name typed by hand
@@ -408,16 +414,16 @@ class ModBot(discord.Client):
             return
         if not word:
             name, pages = self._sections()[value]
-            embeds = list_embeds(wiki, pages, name) if pages else list_embeds(wiki, [], "Collections")
+            embeds = list_embeds(wiki, pages, name, self._collections(value))
             await interaction.response.send_message(embed=embeds[0], ephemeral=True)
             for embed in embeds[1:]:
                 await interaction.followup.send(embed=embed, ephemeral=True)
             return
-        if value == COLLECTIONS and (collection := wiki.collection(word)):
+        if (collection := wiki.collection(word)) and (value is None or collection in self._collections(value)):
             await interaction.response.send_message(embed=collection_embed(collection))
             return
         found = wiki.lookup(word)
-        if value not in (None, COLLECTIONS):
+        if value is not None:
             in_section = self._sections()[value][1]
             found = [p for p in found if p in in_section] or [
                 p for p in in_section if p.label.lower() == word.lower()] or found

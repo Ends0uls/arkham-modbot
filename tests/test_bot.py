@@ -233,10 +233,8 @@ def choices(bot, param, typed="", section=None):
 
 def test_wiki_sections(tmp_path):
     bot = make_bot(tmp_path)
-    assert [n for n, _ in choices(bot, "section")][:3] == ["General", "BmEngine", "Batman: Arkham Knight"]
+    assert [n for n, _ in choices(bot, "section")] == ["General", "BmEngine", "Batman: Arkham Knight"]
     assert choices(bot, "section", "knight") == [("Batman: Arkham Knight", "ak")]
-    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
-    assert choices(bot, "section")[-1] == ("Collections", "collections")
 
 
 def test_wiki_pages_are_plain_titles_from_one_section(tmp_path):
@@ -254,13 +252,19 @@ def test_wiki_pages_are_plain_titles_from_one_section(tmp_path):
     assert choices(bot, "page", "adding", None) == [("Adding Skins", "adding-skins")]
 
 
-def test_wiki_collections_section(tmp_path):
+def test_collections_live_in_their_section(tmp_path):
     bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
     bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
-    assert choices(bot, "page", "", "collections") == [("Cape (3 pages)", "cape")]
+    assert [n for n, _ in choices(bot, "section")] == ["General", "BmEngine", "Batman: Arkham Knight"]
+    assert choices(bot, "page", "", "ak")[0] == ("Cape (3 pages)", "cape")
+    assert ("Cape (3 pages)", "cape") not in choices(bot, "page", "", "bmengine")
     i = interaction()
-    asyncio.run(bot.slash_wiki(i, "collections", "cape"))
+    asyncio.run(bot.slash_wiki(i, "ak", "cape"))
     assert i.response.send_message.await_args.kwargs["embed"].title == "Cape"
+    i = interaction()
+    asyncio.run(bot.slash_wiki(i, "ak"))
+    listed = i.response.send_message.await_args.kwargs["embed"].description
+    assert listed.startswith("**Collections**\n`?cape` Cape (3 pages)")
 
 
 def test_reload_is_open_to_everyone_with_a_global_cooldown(tmp_path):

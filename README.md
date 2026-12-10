@@ -58,7 +58,7 @@ Same page, second table. `?cape` then posts all three pages in one embed, with t
 | --- | --- | --- | --- |
 | cape | Capes | [Character Meshes](…), [Displacement/Morphs](…), [Capes](…) | Mesh, morphs and shading for a custom cape. |
 
-Title and Description are optional. Pages can be links or plain titles/commands, comma separated. A collection beats a page with the same name, so `cape` also takes `?capes` and that page moves to `?ak-capes`.
+In `/wiki` a collection shows up under the section its pages are in (`cape` is under Batman: Arkham Knight), General if they're spread out. Add a `Section` column (`AK`, or the full name) to put it somewhere else. Title, Description and Section are all optional. Pages can be links or plain titles/commands, comma separated. A collection beats a page with the same name, so `cape` also takes `?capes` and that page moves to `?ak-capes`.
 
 GitBook adds new pages to `SUMMARY.md`, so put `bot-commands.md` in `.siteignore` if you don't want it on the site. The bot reads it either way.
 

@@ -49,6 +49,7 @@ class Collection:
     pages: list[Page]
     title: str = ""
     description: str = ""
+    section: str | None = None  # None = General
 
 
 class IgnoreRules:
@@ -199,6 +200,8 @@ class Wiki:
     def sections(self) -> dict[str, tuple[str, list[Page]]]:
         # "ak" -> ("Batman: Arkham Knight", pages), pages without a section go under General
         found: dict[str, tuple[str, list[Page]]] = {}
+        if any(c.section is None for c in self.collections.values()):
+            found["general"] = ("General", [])
         for page in self.pages:
             value = page.prefix if page.section else "general"
             found.setdefault(value, (page.section or "General", []))[1].append(page)
@@ -251,6 +254,16 @@ class Wiki:
         self._shown.setdefault(k, collection.name)
         self.collections[k] = collection
         return True
+
+    def section_of(self, text: str) -> str | None | bool:
+        # "Batman: Arkham Knight", "ak" or "general" -> the section, False if there's no such thing
+        text = slugify(text)
+        if text in ("", "general"):
+            return None
+        for page in self.pages:
+            if page.section and text in (page.prefix, slugify(page.section)):
+                return page.section
+        return False
 
     def collection(self, word: str) -> Collection | None:
         return self.collections.get(key(word))

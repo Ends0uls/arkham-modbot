@@ -138,7 +138,7 @@ def apply_overrides(wiki: Wiki, text: str, source: str) -> None:
 
         label = (row[0].text or row[0].href)[:60]
         if kind == "collection":
-            collections.append((label, cell("pages"), cell("title"), cell("description")))
+            collections.append((label, cell("pages"), cell("title"), cell("description"), cell("section")))
             continue
         pages = _find_page(wiki, row[0], source)
         if len(pages) != 1:
@@ -157,12 +157,19 @@ def apply_overrides(wiki: Wiki, text: str, source: str) -> None:
             if not wiki.add_extra(word, page):
                 wiki.warnings.append(f"{page.title!r}: {slugify(word) or word[:40]!r} cannot be used as a command")
         page.phrases += phrases
-    resolved = [(label, _collection_pages(wiki, pages, source, label), title, description)
-                for label, pages, title, description in collections]
-    for label, pages, title, description in resolved:
+    resolved = [(label, _collection_pages(wiki, pages, source, label), title, description, section)
+                for label, pages, title, description, section in collections]
+    for label, pages, title, description, section in resolved:
         if not pages:
             wiki.warnings.append(f"collection {label!r} has no pages")
-        elif not wiki.add_collection(Collection(slugify(label), pages, title.text[:200], description.text[:1000])):
+            continue
+        # no Section column: wherever its pages are, General if they're all over the place
+        sections = {p.section for p in pages}
+        home = wiki.section_of(section.text) if section.text else (sections.pop() if len(sections) == 1 else None)
+        if home is False:
+            wiki.warnings.append(f"collection {label!r}: there is no section {section.text[:60]!r}")
+            home = None
+        if not wiki.add_collection(Collection(slugify(label), pages, title.text[:200], description.text[:1000], home)):
             wiki.warnings.append(f"collection {label!r} cannot be used as a command")
 
 

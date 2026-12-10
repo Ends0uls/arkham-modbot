@@ -115,3 +115,21 @@ def test_collection_in_an_html_table():
             '</p></td></tr></table>')
     wiki = make_wiki(overrides=html)
     assert [p.name for p in wiki.collection("rain").pages] == ["meshes-rain", "knights-shading-rain"], wiki.warnings
+
+
+def test_collection_sections():
+    table = """
+| Collection | Pages | Section |
+|---|---|---|
+| cape | Character Meshes, Morphs, Capes | |
+| start | Getting Started, Terminology | |
+| mixed | Terminology, Character Meshes | |
+| moved | Terminology, Character Meshes | AK |
+| typo | Terminology | Arkham Nowhere |
+"""
+    wiki = make_wiki(overrides=table)
+    homes = {k: c.section for k, c in wiki.collections.items()}
+    assert homes == {"cape": "Batman: Arkham Knight", "start": None, "mixed": None,
+                     "moved": "Batman: Arkham Knight", "typo": None}
+    assert wiki.warnings == ["collection 'typo': there is no section 'Arkham Nowhere'"]
+    assert wiki.sections()["general"][0] == "General"

@@ -70,7 +70,7 @@ def test_collision_between_sections(full_wiki):
     sections = {p.section for p in full_wiki.lookup("microbumps")}
     assert sections == {"Batman: Arkham Knight", "Batman: Arkham City & Origins"}
     label = full_wiki.lookup("aco-head")[0].label
-    assert label == "Batman: Arkham City & Origins Head"
+    assert label == "Head"  # the section picker tells them apart
 
 
 def test_title_beats_a_key_word_of_another_section(full_wiki):

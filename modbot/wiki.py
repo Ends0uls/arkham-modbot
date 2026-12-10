@@ -188,17 +188,21 @@ class Wiki:
 
     def assign_names(self) -> None:
         # rerun after adding extras, they can steal a page's name
-        # "BmEngine Introduction", plus the folders if that's still not unique
-        def base(page: Page) -> str:
-            section = page.section or ""
-            return page.title if section.lower() in page.title.lower() else f"{section} {page.title}"
-
-        labels = Counter(base(p).lower() for p in self.pages)
+        # /wiki picks the section first, so only same-title pages in one section need the folders
+        titles = Counter((p.section, p.title.lower()) for p in self.pages)
         for page in self.pages:
             page.name = self._unique_name(page)
-            page.label = base(page)
-            if labels[page.label.lower()] > 1 and page.parents:
+            page.label = page.title
+            if titles[page.section, page.title.lower()] > 1 and page.parents:
                 page.label += f" ({' › '.join(page.parents)})"
+
+    def sections(self) -> dict[str, tuple[str, list[Page]]]:
+        # "ak" -> ("Batman: Arkham Knight", pages), pages without a section go under General
+        found: dict[str, tuple[str, list[Page]]] = {}
+        for page in self.pages:
+            value = page.prefix if page.section else "general"
+            found.setdefault(value, (page.section or "General", []))[1].append(page)
+        return found
 
     def _add(self, index: dict[str, list[Page]], word: str, page: Page) -> bool:
         k = key(word)

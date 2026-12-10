@@ -201,26 +201,66 @@ def test_command_names(tmp_path):
 def test_slash_wiki(tmp_path):
     bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
 
-    def ask(name):
+    def ask(section, name=""):
         i = interaction()
-        asyncio.run(bot.slash_wiki(i, name))
+        asyncio.run(bot.slash_wiki(i, section, name))
         return i.response.send_message.await_args
 
-    assert ask("meshes").kwargs["embed"].url == URL
-    assert ask("Adding Skins").kwargs["embed"].title == "Adding Skins"
-    assert "knights-shading-rain" in ask("rain").kwargs["embed"].description
-    missing = ask("@everyone")
+    assert ask("ak", "meshes").kwargs["embed"].url == URL
+    assert ask("Batman: Arkham Knight", "Adding Skins").kwargs["embed"].title == "Adding Skins"
+    assert ask("ak", "showcase-pose").kwargs["embed"].title == "Showcase Pose"
+    assert ask("general", "terminology").kwargs["embed"].title == "Terminology"
+    assert "knights-shading-rain" in ask("ak", "rain").kwargs["embed"].description
+    assert ask("", "meshes").kwargs["embed"].url == URL  # typed without picking a section
+    missing = ask("ak", "@everyone")
     assert "@everyone" not in missing.args[0] and missing.kwargs["ephemeral"]
 
 
-def test_autocomplete_shows_titles(tmp_path):
+def test_slash_wiki_without_a_page_lists_the_section(tmp_path):
+    bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
+    i = interaction()
+    asyncio.run(bot.slash_wiki(i, "bmengine"))
+    embed = i.response.send_message.await_args.kwargs["embed"]
+    assert embed.title == "BmEngine" and "`?introduction` Introduction" in embed.description
+    assert "Terminology" not in embed.description
+
+
+def choices(bot, param, typed="", section=None):
+    callback = bot.tree.get_command("wiki")._params[param].autocomplete
+    inter = SimpleNamespace(namespace=SimpleNamespace(section=section))
+    return [(c.name, c.value) for c in asyncio.run(callback(inter, typed))]
+
+
+def test_wiki_sections(tmp_path):
     bot = make_bot(tmp_path)
-    callback = bot.tree.get_command("wiki")._params["name"].autocomplete
-    choices = asyncio.run(callback(None, "adding"))
-    assert [(c.name, c.value) for c in choices] == [("Batman: Arkham Knight Adding Skins", "adding-skins")]
-    rain = {c.value: c.name for c in asyncio.run(callback(None, "rain"))}
-    assert rain["meshes-rain"] == "Batman: Arkham Knight Rain (Meshes › Concepts)"
-    assert len(asyncio.run(callback(None, ""))) == 25
+    assert [n for n, _ in choices(bot, "section")][:3] == ["General", "BmEngine", "Batman: Arkham Knight"]
+    assert choices(bot, "section", "knight") == [("Batman: Arkham Knight", "ak")]
+    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
+    assert choices(bot, "section")[-1] == ("Collections", "collections")
+
+
+def test_wiki_pages_are_plain_titles_from_one_section(tmp_path):
+    bot = make_bot(tmp_path)
+    assert choices(bot, "page", "", "general")[:6] == [
+        ("Batman: Arkham Modding Wiki", "batman-arkham-modding-wiki"), ("Discord", "discord"),
+        ("Who are we?", "who-are-we"), ("Getting Started", "getting-started"),
+        ("Installing Mods", "installing-mods"), ("Terminology", "terminology")]
+    assert choices(bot, "page", "pose", "ak") == [("Showcase Pose", "showcase-pose")]
+    assert choices(bot, "page", "intro", "ak") == [("Physics [Introduction]", "physics-introduction")]
+    assert choices(bot, "page", "intro", "bmengine") == [("Introduction", "introduction")]
+    rain = dict((v, n) for n, v in choices(bot, "page", "rain", "ak"))
+    assert rain == {"meshes-rain": "Rain (Meshes › Concepts)", "knights-shading-rain": "Rain (Knight's Shading › Concepts)"}
+    assert len(choices(bot, "page", "", "ak")) == 25
+    assert choices(bot, "page", "adding", None) == [("Adding Skins", "adding-skins")]
+
+
+def test_wiki_collections_section(tmp_path):
+    bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
+    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
+    assert choices(bot, "page", "", "collections") == [("Cape (3 pages)", "cape")]
+    i = interaction()
+    asyncio.run(bot.slash_wiki(i, "collections", "cape"))
+    assert i.response.send_message.await_args.kwargs["embed"].title == "Cape"
 
 
 def test_reload_is_open_to_everyone_with_a_global_cooldown(tmp_path):
@@ -373,24 +413,3 @@ def test_dlc_game_choices_show_the_full_name(tmp_path):
     for typed in ("", "ak", "arkham kn"):
         choices = asyncio.run(complete(interaction(), typed))
         assert [(c.name, c.value) for c in choices] == [("Batman: Arkham Knight", "ak")]
-
-
-def wiki_choices(bot, typed=""):
-    [command] = [c for c in bot.tree.get_commands() if c.name == "wiki"]
-    return [c.name for c in asyncio.run(command._params["name"].autocomplete(interaction(), typed))]
-
-
-def test_wiki_list_starts_with_the_useful_pages(tmp_path):
-    bot = make_bot(tmp_path)
-    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
-    names = wiki_choices(bot)
-    assert names[:5] == ["Terminology", "Installing Mods", "BmEngine Introduction",
-                         "Batman: Arkham Knight Capes", "Cape (3 pages)"]
-    assert len(names) == len(set(names)) == 25
-    assert wiki_choices(bot, "intro")[0] == "BmEngine Introduction"
-
-
-def test_labels_say_the_section(wiki):
-    labels = {p.name: p.label for p in wiki.pages}
-    assert labels["terminology"] == "Terminology"
-    assert labels["meshes-rain"] == "Batman: Arkham Knight Rain (Meshes › Concepts)"

@@ -10,7 +10,7 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 | --- | --- |
 | `?mesh` | link a page. Use it as a reply and the bot answers that person instead of you |
 | `?wiki`, `?guides` | list everything |
-| `/wiki <name>` | same as `?name`, with autocomplete |
+| `/wiki <section> [page]` | pick a section, then a page. Leave the page empty to list the section |
 | `/wikilist` | list everything, only you see it |
 | `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
 | `/dlc` | DLC folder number to name and back, `all` lists them |

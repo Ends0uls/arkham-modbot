@@ -226,7 +226,8 @@ def test_slash_wiki_without_a_page_lists_the_section(tmp_path):
 
 
 def choices(bot, param, typed="", section=None):
-    callback = bot.tree.get_command("wiki")._params[param].autocomplete
+    sub = "collection" if param == "collection" else "page"
+    callback = bot.tree.get_command("wiki").get_command(sub)._params[param].autocomplete
     inter = SimpleNamespace(namespace=SimpleNamespace(section=section))
     return [(c.name, c.value) for c in asyncio.run(callback(inter, typed))]
 
@@ -258,6 +259,9 @@ def test_collections_have_their_own_option(tmp_path):
     assert choices(bot, "collection", "", "ak") == [("Cape (3 pages)", "cape")]
     assert choices(bot, "collection", "", "bmengine") == []
     assert all(v != "cape" for _, v in choices(bot, "page", "", "ak"))
+    group = bot.tree.get_command("wiki")
+    assert {c.name: [(p.name, p.required) for p in c.parameters] for c in group.commands} == {
+        "page": [("section", True), ("page", False)], "collection": [("section", True), ("collection", True)]}
 
     def ask(*args):
         i = interaction()

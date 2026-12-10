@@ -10,7 +10,8 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 | --- | --- |
 | `?mesh` | link a page. Use it as a reply and the bot answers that person instead of you |
 | `?wiki`, `?guides` | list everything |
-| `/wiki <section> [page] [collection]` | pick a section, then a page or a collection (or both). Leave both empty to list the section |
+| `/wiki page <section> [page]` | pick a section, then a page. Leave the page empty to list the section |
+| `/wiki collection <section> <collection>` | same, for collections |
 | `/wikilist` | list everything, only you see it |
 | `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
 | `/dlc` | DLC folder number to name and back, `all` lists them |
@@ -58,7 +59,7 @@ Same page, second table. `?cape` then posts all three pages in one embed, with t
 | --- | --- | --- | --- |
 | cape | Capes | [Character Meshes](…), [Displacement/Morphs](…), [Capes](…) | Mesh, morphs and shading for a custom cape. |
 
-In `/wiki` it goes in the `collection` option, under the section its pages are in (`cape` is under Batman: Arkham Knight), General if they're spread out. Add a `Section` column (`AK`, or the full name) to put it somewhere else. Title, Description and Section are all optional. Pages can be links or plain titles/commands, comma separated. A collection beats a page with the same name, so `cape` also takes `?capes` and that page moves to `?ak-capes`.
+In `/wiki collection` it shows up under the section its pages are in (`cape` is under Batman: Arkham Knight), General if they're spread out. Add a `Section` column (`AK`, or the full name) to put it somewhere else. Title, Description and Section are all optional. Pages can be links or plain titles/commands, comma separated. A collection beats a page with the same name, so `cape` also takes `?capes` and that page moves to `?ak-capes`.
 
 GitBook adds new pages to `SUMMARY.md`, so put `bot-commands.md` in `.siteignore` if you don't want it on the site. The bot reads it either way.
 

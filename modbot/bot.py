@@ -306,19 +306,24 @@ class ModBot(discord.Client):
             log.error("Could not answer in channel %s: %s", channel.id, exc)
 
     def _add_slash_commands(self) -> None:
-        @self.tree.command(name="wiki", description="Link a page of the modding wiki")
-        @app_commands.describe(section="Which part of the wiki", page="Which page, leave it empty for the list",
-                               collection="A set of pages that go together")
-        @app_commands.guild_only()
-        async def wiki(interaction: discord.Interaction, section: str, page: str = "", collection: str = "") -> None:
-            await self.slash_wiki(interaction, section, page, collection)
+        # /wiki page and /wiki collection, same section picker in front
+        group = app_commands.Group(name="wiki", description="Link the modding wiki", guild_only=True)
 
-        @wiki.autocomplete("section")
+        @group.command(name="page", description="Link a page of the modding wiki")
+        @app_commands.describe(section="Which part of the wiki", page="Which page, leave it empty for the list")
+        async def wiki_page(interaction: discord.Interaction, section: str, page: str = "") -> None:
+            await self.slash_wiki(interaction, section, page)
+
+        @group.command(name="collection", description="Link a set of pages that go together")
+        @app_commands.describe(section="Which part of the wiki", collection="Which collection")
+        async def wiki_collection(interaction: discord.Interaction, section: str, collection: str) -> None:
+            await self.slash_wiki(interaction, section, collection=collection)
+
         async def complete_section(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
             return [app_commands.Choice(name=name[:100], value=value)
                     for value, (name, _) in self._sections().items() if current.lower() in name.lower()][:25]
 
-        @wiki.autocomplete("page")
+        @wiki_page.autocomplete("page")
         async def complete_page(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
             text = current.lower().strip().removeprefix("?")
             section = self._section(str(getattr(interaction.namespace, "section", "") or ""))
@@ -328,13 +333,17 @@ class ModBot(discord.Client):
             return [app_commands.Choice(name=p.label[:100], value=p.name) for p in self._sections()[section][1]
                     if text in p.label.lower() or text in p.name or any(text in w for w in p.extras)][:25]
 
-        @wiki.autocomplete("collection")
+        @wiki_collection.autocomplete("collection")
         async def complete_collection(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
             text = current.lower().strip().removeprefix("?")
             section = self._section(str(getattr(interaction.namespace, "section", "") or ""))
             found = self._collections(section) if section else self.store.wiki.collections.values()
             return [collection_choice(c) for c in found
                     if text in c.name or text in collection_title(c).lower()][:25]
+
+        wiki_page.autocomplete("section")(complete_section)
+        wiki_collection.autocomplete("section")(complete_section)
+        self.tree.add_command(group)
 
         @self.tree.command(name="wikilist", description="List all wiki pages and their commands")
         @app_commands.guild_only()

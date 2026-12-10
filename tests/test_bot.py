@@ -217,9 +217,9 @@ def test_autocomplete_shows_titles(tmp_path):
     bot = make_bot(tmp_path)
     callback = bot.tree.get_command("wiki")._params["name"].autocomplete
     choices = asyncio.run(callback(None, "adding"))
-    assert [(c.name, c.value) for c in choices] == [("Adding Skins", "adding-skins")]
+    assert [(c.name, c.value) for c in choices] == [("Batman: Arkham Knight Adding Skins", "adding-skins")]
     rain = {c.value: c.name for c in asyncio.run(callback(None, "rain"))}
-    assert rain["meshes-rain"] == "Rain (Batman: Arkham Knight › Meshes › Concepts)"
+    assert rain["meshes-rain"] == "Batman: Arkham Knight Rain (Meshes › Concepts)"
     assert len(asyncio.run(callback(None, ""))) == 25
 
 
@@ -373,3 +373,24 @@ def test_dlc_game_choices_show_the_full_name(tmp_path):
     for typed in ("", "ak", "arkham kn"):
         choices = asyncio.run(complete(interaction(), typed))
         assert [(c.name, c.value) for c in choices] == [("Batman: Arkham Knight", "ak")]
+
+
+def wiki_choices(bot, typed=""):
+    [command] = [c for c in bot.tree.get_commands() if c.name == "wiki"]
+    return [c.name for c in asyncio.run(command._params["name"].autocomplete(interaction(), typed))]
+
+
+def test_wiki_list_starts_with_the_useful_pages(tmp_path):
+    bot = make_bot(tmp_path)
+    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
+    names = wiki_choices(bot)
+    assert names[:5] == ["Terminology", "Installing Mods", "BmEngine Introduction",
+                         "Batman: Arkham Knight Capes", "Cape (3 pages)"]
+    assert len(names) == len(set(names)) == 25
+    assert wiki_choices(bot, "intro")[0] == "BmEngine Introduction"
+
+
+def test_labels_say_the_section(wiki):
+    labels = {p.name: p.label for p in wiki.pages}
+    assert labels["terminology"] == "Terminology"
+    assert labels["meshes-rain"] == "Batman: Arkham Knight Rain (Meshes › Concepts)"

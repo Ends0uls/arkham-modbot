@@ -25,6 +25,8 @@ COLOUR = 0xFF7B19  # the wiki's accent colour
 PAGE_CHARS = 3500
 MAX_LISTS = 5
 MAX_MATCHES = 10
+# top of /wiki before anything is typed, as commands
+FIRST_IN_LIST = ("terminology", "installing-mods", "bmengine-introduction", "ak-capes")
 
 
 class Cooldown:
@@ -65,8 +67,12 @@ def matches_embed(title: str, pages: list[Page]) -> discord.Embed:
     return discord.Embed(title=title, description="\n".join(lines)[:4096], colour=COLOUR)
 
 
+def collection_title(collection: Collection) -> str:
+    return collection.title or collection.name.replace("-", " ").capitalize()
+
+
 def collection_embed(collection: Collection) -> discord.Embed:
-    embed = matches_embed(collection.title or collection.name.replace("-", " ").capitalize(), collection.pages)
+    embed = matches_embed(collection_title(collection), collection.pages)
     if collection.description:
         embed.description = f"{collection.description}\n\n{embed.description}"[:4096]
     return embed
@@ -305,9 +311,13 @@ class ModBot(discord.Client):
         async def complete(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
             wiki = self.store.wiki
             text = current.lower().strip().removeprefix("?")
-            choices = [app_commands.Choice(name=f"{c.title or c.name} ({len(c.pages)} pages)"[:100], value=c.name)
-                       for c in wiki.collections.values() if text in c.name or text in c.title.lower()]
-            choices += [app_commands.Choice(name=p.label[:100], value=p.name) for p in wiki.search(current)]
+            first = [] if text else [p for name in FIRST_IN_LIST if len(found := wiki.lookup(name)) == 1
+                                     for p in found]
+            choices = [app_commands.Choice(name=p.label[:100], value=p.name) for p in first]
+            choices += [app_commands.Choice(name=f"{collection_title(c)} ({len(c.pages)} pages)"[:100], value=c.name)
+                        for c in wiki.collections.values() if text in c.name or text in c.title.lower()]
+            choices += [app_commands.Choice(name=p.label[:100], value=p.name)
+                        for p in wiki.search(current) if p not in first]
             return choices[:25]
 
         @self.tree.command(name="wikilist", description="List all wiki pages and their commands")

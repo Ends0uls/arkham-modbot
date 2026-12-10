@@ -307,10 +307,11 @@ class ModBot(discord.Client):
 
     def _add_slash_commands(self) -> None:
         @self.tree.command(name="wiki", description="Link a page of the modding wiki")
-        @app_commands.describe(section="Which part of the wiki", page="Which page, leave it empty for the list")
+        @app_commands.describe(section="Which part of the wiki", page="Which page, leave it empty for the list",
+                               collection="A set of pages that go together")
         @app_commands.guild_only()
-        async def wiki(interaction: discord.Interaction, section: str, page: str = "") -> None:
-            await self.slash_wiki(interaction, section, page)
+        async def wiki(interaction: discord.Interaction, section: str, page: str = "", collection: str = "") -> None:
+            await self.slash_wiki(interaction, section, page, collection)
 
         @wiki.autocomplete("section")
         async def complete_section(_: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
@@ -324,12 +325,16 @@ class ModBot(discord.Client):
             if section is None:
                 return [app_commands.Choice(name=p.label[:100], value=p.name)
                         for p in self.store.wiki.search(current)]
-            # that section's collections first, then its pages
-            choices = [collection_choice(c) for c in self._collections(section)
-                       if text in c.name or text in collection_title(c).lower()]
-            choices += [app_commands.Choice(name=p.label[:100], value=p.name) for p in self._sections()[section][1]
-                        if text in p.label.lower() or text in p.name or any(text in w for w in p.extras)]
-            return choices[:25]
+            return [app_commands.Choice(name=p.label[:100], value=p.name) for p in self._sections()[section][1]
+                    if text in p.label.lower() or text in p.name or any(text in w for w in p.extras)][:25]
+
+        @wiki.autocomplete("collection")
+        async def complete_collection(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+            text = current.lower().strip().removeprefix("?")
+            section = self._section(str(getattr(interaction.namespace, "section", "") or ""))
+            found = self._collections(section) if section else self.store.wiki.collections.values()
+            return [collection_choice(c) for c in found
+                    if text in c.name or text in collection_title(c).lower()][:25]
 
         @self.tree.command(name="wikilist", description="List all wiki pages and their commands")
         @app_commands.guild_only()
@@ -403,36 +408,53 @@ class ModBot(discord.Client):
         text = text.strip().lower()
         return next((value for value, (name, _) in self._sections().items() if text in (value, name.lower())), None)
 
-    async def slash_wiki(self, interaction: discord.Interaction, section: str, page: str = "") -> None:
+    def _find_collection(self, text: str, section: str | None) -> Collection | None:
+        text = text.strip().removeprefix("?")
+        found = self.store.wiki.collection(text) or next(
+            (c for c in self.store.wiki.collections.values() if collection_title(c).lower() == text.lower()), None)
+        return found if found and (section is None or found in self._collections(section)) else None
+
+    async def slash_wiki(self, interaction: discord.Interaction, section: str, page: str = "",
+                         collection: str = "") -> None:
         if await self._on_cooldown(interaction):
             return
         wiki = self.store.wiki
         value = self._section(section)
         word = page.strip().removeprefix("?")
-        if value is None and not word:
+        if value is None and not word and not collection.strip():
             await interaction.response.send_message("Pick a section from the list.", ephemeral=True)
             return
-        if not word:
+        if not word and not collection.strip():
             name, pages = self._sections()[value]
             embeds = list_embeds(wiki, pages, name, self._collections(value))
             await interaction.response.send_message(embed=embeds[0], ephemeral=True)
             for embed in embeds[1:]:
                 await interaction.followup.send(embed=embed, ephemeral=True)
             return
-        if (collection := wiki.collection(word)) and (value is None or collection in self._collections(value)):
-            await interaction.response.send_message(embed=collection_embed(collection))
-            return
-        found = wiki.lookup(word)
-        if value is not None:
-            in_section = self._sections()[value][1]
-            found = [p for p in found if p in in_section] or [
-                p for p in in_section if p.label.lower() == word.lower()] or found
-        if found:
-            await interaction.response.send_message(embed=answer_embed(word, found))
-            return
-        close = wiki.suggest(word)
-        hint = f"Did you mean `{close}`?" if close else "Use `/wikilist` to see all of them."
-        await interaction.response.send_message(f"There is no page with that name. {hint}", ephemeral=True)
+
+        embeds = []
+        if collection.strip():
+            if (found_collection := self._find_collection(collection, value)) is None:
+                where = f" in {self._sections()[value][0]}" if value else ""
+                await interaction.response.send_message(f"There is no collection like that{where}.", ephemeral=True)
+                return
+            embeds.append(collection_embed(found_collection))
+        if word:
+            found = wiki.lookup(word)
+            if value is not None:
+                in_section = self._sections()[value][1]
+                found = [p for p in found if p in in_section] or [
+                    p for p in in_section if p.label.lower() == word.lower()] or found
+            if not found:
+                close = wiki.suggest(word)
+                hint = f"Did you mean `{close}`?" if close else "Use `/wikilist` to see all of them."
+                await interaction.response.send_message(f"There is no page with that name. {hint}", ephemeral=True)
+                return
+            embeds.append(answer_embed(word, found))
+        if len(embeds) == 1:
+            await interaction.response.send_message(embed=embeds[0])
+        else:
+            await interaction.response.send_message(embeds=embeds)
 
     async def slash_list(self, interaction: discord.Interaction) -> None:
         if await self._on_cooldown(interaction):

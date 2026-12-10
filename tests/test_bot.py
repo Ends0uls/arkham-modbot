@@ -252,18 +252,25 @@ def test_wiki_pages_are_plain_titles_from_one_section(tmp_path):
     assert choices(bot, "page", "adding", None) == [("Adding Skins", "adding-skins")]
 
 
-def test_collections_live_in_their_section(tmp_path):
+def test_collections_have_their_own_option(tmp_path):
     bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
     bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
-    assert [n for n, _ in choices(bot, "section")] == ["General", "BmEngine", "Batman: Arkham Knight"]
-    assert choices(bot, "page", "", "ak")[0] == ("Cape (3 pages)", "cape")
-    assert ("Cape (3 pages)", "cape") not in choices(bot, "page", "", "bmengine")
-    i = interaction()
-    asyncio.run(bot.slash_wiki(i, "ak", "cape"))
-    assert i.response.send_message.await_args.kwargs["embed"].title == "Cape"
-    i = interaction()
-    asyncio.run(bot.slash_wiki(i, "ak"))
-    listed = i.response.send_message.await_args.kwargs["embed"].description
+    assert choices(bot, "collection", "", "ak") == [("Cape (3 pages)", "cape")]
+    assert choices(bot, "collection", "", "bmengine") == []
+    assert all(v != "cape" for _, v in choices(bot, "page", "", "ak"))
+
+    def ask(*args):
+        i = interaction()
+        asyncio.run(bot.slash_wiki(i, *args))
+        return i.response.send_message.await_args
+
+    assert ask("ak", "", "cape").kwargs["embed"].title == "Cape"
+    assert ask("ak", "", "Cape").kwargs["embed"].title == "Cape"
+    both = ask("ak", "terminology", "cape").kwargs["embeds"]
+    assert [e.title for e in both] == ["Cape", "Terminology"]
+    wrong = ask("bmengine", "", "cape")
+    assert wrong.args[0] == "There is no collection like that in BmEngine." and wrong.kwargs["ephemeral"]
+    listed = ask("ak").kwargs["embed"].description
     assert listed.startswith("**Collections**\n`?cape` Cape (3 pages)")
 
 

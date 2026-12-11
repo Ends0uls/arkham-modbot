@@ -226,9 +226,10 @@ def test_slash_wiki_without_a_page_lists_the_section(tmp_path):
 
 
 def choices(bot, param, typed="", section=None):
-    sub = "collection" if param == "collection" else "page"
-    callback = bot.tree.get_command("wiki").get_command(sub)._params[param].autocomplete
-    inter = SimpleNamespace(namespace=SimpleNamespace(section=section))
+    # "page" and "collection" are the name box with that type picked
+    kind = param if param in ("page", "collection") else None
+    callback = bot.tree.get_command("wiki")._params["name" if kind else param].autocomplete
+    inter = SimpleNamespace(namespace=SimpleNamespace(section=section, type=kind))
     return [(c.name, c.value) for c in asyncio.run(callback(inter, typed))]
 
 
@@ -259,9 +260,10 @@ def test_collections_have_their_own_option(tmp_path):
     assert choices(bot, "collection", "", "ak") == [("Cape (3 pages)", "cape")]
     assert choices(bot, "collection", "", "bmengine") == []
     assert all(v != "cape" for _, v in choices(bot, "page", "", "ak"))
-    group = bot.tree.get_command("wiki")
-    assert {c.name: [(p.name, p.required) for p in c.parameters] for c in group.commands} == {
-        "page": [("section", True), ("page", False)], "collection": [("section", True), ("collection", True)]}
+    command = bot.tree.get_command("wiki")
+    assert [(p.display_name, p.required) for p in command.parameters] == [
+        ("section", True), ("type", True), ("name", False)]
+    assert [c.name for c in command._params["kind"].choices] == ["Page", "Collection"]
 
     def ask(*args):
         i = interaction()
@@ -428,3 +430,22 @@ def test_dlc_game_choices_show_the_full_name(tmp_path):
     for typed in ("", "ak", "arkham kn"):
         choices = asyncio.run(complete(interaction(), typed))
         assert [(c.name, c.value) for c in choices] == [("Batman: Arkham Knight", "ak")]
+
+
+def test_wiki_type_picker(tmp_path):
+    bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
+    bot.store.wiki = make_wiki(overrides=CAPE_TABLE)
+    callback = bot.tree.get_command("wiki").callback
+    page, collection = (discord.app_commands.Choice(name=n.title(), value=n) for n in ("page", "collection"))
+
+    def run(section, kind, name=""):
+        i = interaction()
+        asyncio.run(callback(i, section, kind, name))
+        return i.response.send_message.await_args
+
+    assert run("ak", page, "showcase-pose").kwargs["embed"].title == "Showcase Pose"
+    assert run("ak", collection, "cape").kwargs["embed"].title == "Cape"
+    listed = run("ak", collection)
+    assert listed.kwargs["embed"].title == "Batman: Arkham Knight collections" and listed.kwargs["ephemeral"]
+    assert run("bmengine", collection).args[0] == "BmEngine has no collections yet."
+    assert run("ak", page).kwargs["embed"].title == "Batman: Arkham Knight"

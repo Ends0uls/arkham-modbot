@@ -15,7 +15,7 @@ from .setup_menu import SetupDraft, SetupView, channel_problems
 from .store import WikiStore
 from .watchdog import Watchdog
 from .dlc import ALL, Dlc, DlcList
-from .wiki import RESERVED, Collection, Page, Wiki
+from .wiki import HELP, RESERVED, Collection, Page, Wiki
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +138,22 @@ def list_embeds(wiki: Wiki, pages: list[Page] | None = None, title: str = "Wiki 
                       description=text, colour=COLOUR)
         for i, text in enumerate(texts, 1)
     ]
+
+
+def help_embed(settings: GuildSettings, wiki_url: str) -> discord.Embed:
+    # ?help, only mentions what's on in this server
+    lines = []
+    if settings.commands:
+        lines.append("`?name` links a wiki page, like `?mesh`. Reply to someone with it to answer them")
+    lines.append("`/wiki` pick a section, then a page or a collection")
+    lines.append("`?wiki` or `/wikilist` lists everything")
+    if settings.dlc:
+        lines.append("`/dlc` finds DLC folder numbers and names")
+    if settings.auto_reply and settings.channels:
+        channels = ", ".join(f"<#{c}>" for c in sorted(settings.channels)[:5])
+        lines.append(f"Ask a question in {channels} and I'll try to link the right page")
+    lines.append(f"\nEverything comes from the [Arkham Modding Wiki]({wiki_url}).")
+    return discord.Embed(title="How to use me", description="\n".join(lines), colour=COLOUR)
 
 
 def reply_target(message: discord.Message, bot_id: int) -> discord.MessageReference:
@@ -269,7 +285,9 @@ class ModBot(discord.Client):
         word = match[1].lower()
         wiki = self.store.wiki
         own = message.to_reference(fail_if_not_exists=False)
-        if word in RESERVED:
+        if word == HELP:
+            replies = [(own, {"embed": help_embed(settings, self.config.wiki_url)})]
+        elif word in RESERVED:
             replies = [(own, {"embed": embed}) for embed in list_embeds(wiki)]
         elif pages := wiki.lookup(word):
             replies = [(reply_target(message, self.user.id), {"embed": answer_embed(word, pages, wiki)})]

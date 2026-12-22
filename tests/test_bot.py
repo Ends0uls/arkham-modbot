@@ -449,3 +449,27 @@ def test_wiki_type_picker(tmp_path):
     assert listed.kwargs["embed"].title == "Batman: Arkham Knight collections" and listed.kwargs["ephemeral"]
     assert run("bmengine", collection).args[0] == "BmEngine has no collections yet."
     assert run("ak", page).kwargs["embed"].title == "Batman: Arkham Knight"
+
+
+def test_help(tmp_path):
+    bot = make_bot(tmp_path)
+    [sent] = say(bot, message("?help"))
+    text = sent["embed"].description
+    assert sent["embed"].title == "How to use me"
+    assert "`?mesh`" in text and "`/wiki`" in text and "`/dlc`" in text and f"<#{HELP_CHANNEL}>" in text
+    assert "(https://wiki.arkhammodding.dev)" in text
+    assert len(text.splitlines()) == 7  # 5 lines, blank, wiki link
+
+
+def test_help_leaves_out_what_is_off(tmp_path):
+    bot = make_bot(tmp_path)
+    bot.settings.update(9, dlc=False, channels=frozenset())
+    text = say(bot, message("?help"))[0]["embed"].description
+    assert "/dlc" not in text and "Ask a question" not in text
+
+
+def test_help_is_not_a_page_name(tmp_path):
+    table = "| Page | Extra commands |\n|---|---|\n| Audio | help |"
+    wiki = make_wiki(overrides=table)
+    assert wiki.lookup("help") == [] and any("'help' cannot be used" in w for w in wiki.warnings)
+    assert wiki.suggest("helpp") == "help"

@@ -8,8 +8,9 @@ from urllib.parse import quote, unquote, urlsplit
 
 from .words import key, slugify
 
-RESERVED = ("wiki", "guides")
-RESERVED_KEYS = {key(word) for word in RESERVED}
+RESERVED = ("wiki", "guides")  # list everything
+HELP = "help"
+RESERVED_KEYS = {key(word) for word in (*RESERVED, HELP)}
 FUZZY_CUTOFF = 0.8
 
 # Too vague to be commands on their own, or likely to clash with other bots (?level, ?list)
@@ -290,7 +291,7 @@ class Wiki:
         word = slugify(word)
         if len(word) < 3:
             return None
-        known = {w: key(w) for w in RESERVED}
+        known = {w: key(w) for w in (*RESERVED, HELP)}
         for index in (self.collections, self.extras, self.titles, self.qualified, self.parts):
             for k in index:
                 known[k] = known[self._shown[k]] = k

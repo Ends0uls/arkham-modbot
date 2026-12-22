@@ -128,7 +128,7 @@ def test_long_prefixes_still_work():
 
 @pytest.mark.parametrize("typed, expected", [
     ("mehses", "meshes"), ("partcles", "particles"), ("lightning", "lighting"), ("guidse", "guides"),
-    ("ban", None), ("kick", None), ("mute", None), ("warn", None), ("help", None), ("rank", None), ("play", None),
+    ("ban", None), ("kick", None), ("mute", None), ("warn", None), ("help", "help"), ("rank", None), ("play", None),
     ("ping", None), ("purge", None), ("skip", None), ("info", None), ("serverinfo", None), ("me", None),
 ])
 def test_fuzzy(wiki, typed, expected):

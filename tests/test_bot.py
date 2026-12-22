@@ -20,7 +20,7 @@ QUESTION = "How do I make a new suit slot?"
 
 
 def make_bot(tmp_path, **env):
-    config = load_config({"DISCORD_TOKEN": "x", "GUILD_IDS": "8,9", "COOLDOWN_SECONDS": "60",
+    config = load_config({"DISCORD_TOKEN": "x", "GUILD_IDS": "8,9", "COOLDOWN_SECONDS": "60", "CACHE_DIR": str(tmp_path),
                           "AUTO_REPLY_CHANNEL_IDS": str(HELP_CHANNEL), **env})
     store = WikiStore(config.source_url, config.overrides_path, config.wiki_url, tmp_path)
     store.wiki = make_wiki()
@@ -37,7 +37,7 @@ def user(id, bot=False):
 def message(content, author=EXPERT, reply_to=None, channel=50, parent=None, **changes):
     # reply_to: author id, "unknown" or "deleted"
     fields = dict(
-        id=100, jump_url=f"https://discord.com/channels/9/{channel}/100", content=content, author=user(author), webhook_id=None, guild=object(),
+        id=100, jump_url=f"https://discord.com/channels/9/{channel}/100", content=content, author=user(author), webhook_id=None, guild=SimpleNamespace(id=9),
         channel=SimpleNamespace(id=channel, parent_id=parent, send=AsyncMock()),
         type=discord.MessageType.default, reference=None,
         to_reference=lambda **kw: discord.MessageReference(message_id=100, channel_id=channel, **kw),
@@ -118,7 +118,7 @@ def test_cooldown_expires_and_forgets():
     assert cooldown.remaining(1) == 2
     now[0] = 3.0
     assert cooldown.hit(2)
-    assert list(cooldown._last) == [2]
+    assert list(cooldown._until) == [2]
     assert cooldown.hit(1)
 
 
@@ -191,11 +191,11 @@ def test_question_cooldown_is_per_channel(tmp_path, caplog):
 
 
 def interaction(user_id=EXPERT):
-    return SimpleNamespace(user=user(user_id), response=AsyncMock(), followup=AsyncMock())
+    return SimpleNamespace(user=user(user_id), guild_id=9, response=AsyncMock(), followup=AsyncMock())
 
 
 def test_command_names(tmp_path):
-    assert {c.name for c in make_bot(tmp_path).tree.get_commands()} == {"wiki", "wikilist", "wikireload", "dlc"}
+    assert {c.name for c in make_bot(tmp_path).tree.get_commands()} == {"wiki", "wikilist", "wikireload", "dlc", "setup"}
 
 
 def test_slash_wiki(tmp_path):
@@ -298,8 +298,8 @@ def test_reload_is_open_to_everyone_with_a_global_cooldown(tmp_path):
 
 
 @pytest.mark.parametrize("env, expected", [
-    ({}, {8: 4, 9: 4, None: 0}), ({"GUILD_IDS": "9"}, {9: 4, None: 0}),
-    ({"SYNC_GLOBAL": "true"}, {None: 4, 8: 0, 9: 0}), ({"SYNC_GLOBAL": "true", "GUILD_IDS": ""}, {None: 4}),
+    ({}, {8: 5, 9: 5, None: 0}), ({"GUILD_IDS": "9"}, {9: 5, None: 0}),
+    ({"SYNC_GLOBAL": "true"}, {None: 5, 8: 0, 9: 0}), ({"GUILD_IDS": ""}, {None: 5}),
 ])
 def test_commands_are_synced_to_one_place_only(tmp_path, env, expected):
     bot = make_bot(tmp_path, **env)

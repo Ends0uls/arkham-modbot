@@ -10,6 +10,7 @@ from discord.ext import tasks
 
 from .config import Config
 from .questions import pick
+from .settings import FEATURES, MAX_CHANNELS, GuildSettings, SettingsStore
 from .store import WikiStore
 from .watchdog import Watchdog
 from .dlc import ALL, Dlc, DlcList
@@ -31,17 +32,18 @@ class Cooldown:
     def __init__(self, seconds: float, clock=time.monotonic):
         self._seconds = seconds
         self._clock = clock
-        self._last: dict[int, float] = {}
+        self._until: dict[int, float] = {}
 
     def remaining(self, key: int = 0) -> float:
-        return max(0.0, self._last.get(key, -math.inf) + self._seconds - self._clock())
+        return max(0.0, self._until.get(key, -math.inf) - self._clock())
 
-    def hit(self, key: int = 0) -> bool:
+    def hit(self, key: int = 0, seconds: float | None = None) -> bool:
+        # seconds: override, servers can set their own
         now = self._clock()
-        self._last = {k: t for k, t in self._last.items() if now - t < self._seconds}
-        if key in self._last:
+        self._until = {k: t for k, t in self._until.items() if t > now}
+        if key in self._until:
             return False
-        self._last[key] = now
+        self._until[key] = now + (self._seconds if seconds is None else seconds)
         return True
 
 
@@ -169,6 +171,10 @@ class ModBot(discord.Client):
         self.cooldown = Cooldown(config.cooldown_seconds)
         self.auto_cooldown = Cooldown(config.auto_reply_cooldown_seconds)
         self.reload_cooldown = Cooldown(RELOAD_COOLDOWN)
+        self.settings = SettingsStore(config.cache_dir / "settings.json", GuildSettings(
+            config.auto_reply_channel_ids, config.auto_reply_min_score,
+            config.auto_reply_cooldown_seconds, config.cooldown_seconds))
+        self.settings.load()
         self.watchdog = Watchdog({
             "heartbeat": HEARTBEAT_LIMIT,
             "refresh": 3 * config.refresh_minutes * 60 + 300,
@@ -251,12 +257,14 @@ class ModBot(discord.Client):
     async def on_message(self, message: discord.Message) -> None:
         if message.author.bot or message.webhook_id or message.guild is None:
             return
+        settings = self.settings.get(message.guild.id)
         if match := PREFIX_RE.match(message.content):
-            await self._prefix_command(message, match)
-        elif self._auto_reply_here(message.channel):
-            await self._answer_question(message)
+            if settings.commands:
+                await self._prefix_command(message, match, settings)
+        elif settings.auto_reply and self._auto_reply_here(message.channel, settings):
+            await self._answer_question(message, settings)
 
-    async def _prefix_command(self, message: discord.Message, match: re.Match) -> None:
+    async def _prefix_command(self, message: discord.Message, match: re.Match, settings: GuildSettings) -> None:
         word = match[1].lower()
         wiki = self.store.wiki
         own = message.to_reference(fail_if_not_exists=False)
@@ -269,23 +277,24 @@ class ModBot(discord.Client):
             replies = [(own, {"content": f"Did you mean `?{close}`?"})]
         else:
             return
-        if self.cooldown.hit(message.author.id):
+        if self.cooldown.hit(message.author.id, settings.user_cooldown):
             await self._send(message.channel, replies)
 
-    def _auto_reply_here(self, channel) -> bool:
+    def _auto_reply_here(self, channel, settings: GuildSettings) -> bool:
         # threads and forum posts count as their parent
-        ids = self.config.auto_reply_channel_ids
+        ids = settings.channels
         return channel.id in ids or getattr(channel, "parent_id", None) in ids
 
-    async def _answer_question(self, message: discord.Message) -> None:
+    async def _answer_question(self, message: discord.Message, settings: GuildSettings) -> None:
         question = self.store.matcher.match(message.content)
         if question is None:
             return
-        chosen = pick(question.matches, self.config.auto_reply_min_score)
+        chosen = pick(question.matches, settings.min_score)
         reason = question.skip
         if not reason and not chosen:
             reason = "score too low" if question.matches else "no match"
-        if not reason and not self.auto_cooldown.hit(getattr(message.channel, "parent_id", None) or message.channel.id):
+        if not reason and not self.auto_cooldown.hit(getattr(message.channel, "parent_id", None) or message.channel.id,
+                                                        settings.answer_cooldown):
             reason = "channel cooldown"
 
         # link instead of text, so what people write doesn't end up in the log
@@ -370,12 +379,100 @@ class ModBot(discord.Client):
             items = found.items if current.strip().lower() in ALL else found.find(current)
             return [app_commands.Choice(name=f"{d.number} {d.name}"[:100], value=d.number) for d in items[:25]]
 
+        self._add_setup_commands()
+
+    def _add_setup_commands(self) -> None:
+        # Manage Server by default, owners can hand it out under Server Settings > Integrations
+        setup = app_commands.Group(name="setup", description="Set the bot up for this server", guild_only=True,
+                                   default_permissions=discord.Permissions(manage_guild=True))
+        channel_types = discord.TextChannel | discord.ForumChannel
+
+        @setup.command(name="show", description="What's set for this server")
+        async def show(interaction: discord.Interaction) -> None:
+            await self.setup_reply(interaction)
+
+        @setup.command(name="add-channel", description="Answer questions in this channel")
+        @app_commands.describe(channel="Text or forum channel")
+        async def add_channel(interaction: discord.Interaction, channel: channel_types) -> None:
+            await self.setup_channel(interaction, channel.id, add=True)
+
+        @setup.command(name="remove-channel", description="Stop answering questions in this channel")
+        @app_commands.describe(channel="Text or forum channel")
+        async def remove_channel(interaction: discord.Interaction, channel: channel_types) -> None:
+            await self.setup_channel(interaction, channel.id, add=False)
+
+        @setup.command(name="feature", description="Turn a feature on or off for this server")
+        @app_commands.choices(feature=[app_commands.Choice(name=label, value=key) for key, label in FEATURES.items()])
+        async def feature(interaction: discord.Interaction, feature: app_commands.Choice[str], enabled: bool) -> None:
+            await self.setup_change(interaction, **{feature.value: enabled})
+
+        @setup.command(name="limits", description="How picky auto-answers are, and the cooldowns")
+        @app_commands.describe(min_score="0.1 to 1, higher = only answer when it's sure",
+                               answer_cooldown="Seconds between auto-answers in one channel",
+                               user_cooldown="Seconds between commands from one person")
+        async def limits(interaction: discord.Interaction,
+                         min_score: app_commands.Range[float, 0.1, 1.0] | None = None,
+                         answer_cooldown: app_commands.Range[int, 0, 86400] | None = None,
+                         user_cooldown: app_commands.Range[int, 0, 86400] | None = None) -> None:
+            values = {k: v for k, v in (("min_score", min_score), ("answer_cooldown", answer_cooldown),
+                                        ("user_cooldown", user_cooldown)) if v is not None}
+            await self.setup_change(interaction, **values)
+
+        @setup.command(name="reset", description="Back to the defaults")
+        async def reset(interaction: discord.Interaction) -> None:
+            self.settings.reset(interaction.guild_id)
+            log.info("Settings for guild %s reset by user %s", interaction.guild_id, interaction.user.id)
+            await self.setup_reply(interaction, "Back to the defaults.")
+
+        self.tree.add_command(setup)
+
+    def settings_embed(self, guild_id: int) -> discord.Embed:
+        current, changed = self.settings.get(guild_id), self.settings.changed(guild_id)
+
+        def note(name: str) -> str:
+            return "" if name in changed else " *(default)*"
+
+        channels = ", ".join(f"<#{c}>" for c in sorted(current.channels)) or "none"
+        lines = [
+            f"**Auto-answer channels:** {channels}{note('channels')}",
+            f"**Score needed to answer:** {current.min_score:g}{note('min_score')}",
+            f"**Auto-answer cooldown per channel:** {current.answer_cooldown:g} s{note('answer_cooldown')}",
+            f"**Command cooldown per person:** {current.user_cooldown:g} s{note('user_cooldown')}",
+            "",
+            *(f"**{label}:** {'on' if getattr(current, key) else 'off'}{note(key)}" for key, label in FEATURES.items()),
+        ]
+        return discord.Embed(title="Settings for this server", description="\n".join(lines), colour=COLOUR)
+
+    async def setup_reply(self, interaction: discord.Interaction, text: str = "") -> None:
+        await interaction.response.send_message(text or None, embed=self.settings_embed(interaction.guild_id),
+                                                ephemeral=True)
+
+    async def setup_change(self, interaction: discord.Interaction, **values) -> None:
+        if not values:
+            await self.setup_reply(interaction, "Nothing to change, fill in at least one option.")
+            return
+        self.settings.update(interaction.guild_id, **values)
+        log.info("Settings for guild %s changed by user %s: %s", interaction.guild_id, interaction.user.id,
+                 ", ".join(f"{k}={v}" for k, v in values.items()))
+        await self.setup_reply(interaction, "Saved.")
+
+    async def setup_channel(self, interaction: discord.Interaction, channel_id: int, add: bool) -> None:
+        channels = set(self.settings.get(interaction.guild_id).channels)
+        if add and channel_id not in channels and len(channels) >= MAX_CHANNELS:
+            await self.setup_reply(interaction, f"That's the limit ({MAX_CHANNELS}), remove one first.")
+            return
+        channels = channels | {channel_id} if add else channels - {channel_id}
+        await self.setup_change(interaction, channels=frozenset(channels))
+
     def _dlc_list(self, game: str) -> DlcList | None:
         game = game.strip().lower()
         return next((d for prefix, d in self.store.dlc.items()
                      if game in (prefix, d.game.lower())), None)
 
     async def slash_dlc(self, interaction: discord.Interaction, game: str, search: str) -> None:
+        if not self.settings.get(interaction.guild_id).dlc:
+            await interaction.response.send_message("/dlc is turned off on this server.", ephemeral=True)
+            return
         if await self._on_cooldown(interaction):
             return
         dlc = self._dlc_list(game)
@@ -395,7 +492,7 @@ class ModBot(discord.Client):
         await interaction.response.send_message(embed=embed)
 
     async def _on_cooldown(self, interaction: discord.Interaction) -> bool:
-        if self.cooldown.hit(interaction.user.id):
+        if self.cooldown.hit(interaction.user.id, self.settings.get(interaction.guild_id).user_cooldown):
             return False
         await interaction.response.send_message("Slow down a little, try again in a few seconds.", ephemeral=True)
         return True

@@ -48,9 +48,8 @@ def load_config(env: Mapping[str, str]) -> Config:
     if not token:
         raise ConfigError("DISCORD_TOKEN is not set")
     guild_ids = ids("GUILD_IDS") | ids("GUILD_ID")  # GUILD_ID is the old name
-    sync_global = get("SYNC_GLOBAL", "false").lower() in {"1", "true", "yes", "on"}
-    if not guild_ids and not sync_global:
-        raise ConfigError("Set GUILD_IDS, or SYNC_GLOBAL=true")
+    # no GUILD_IDS = every server the bot is in
+    sync_global = get("SYNC_GLOBAL", "false").lower() in {"1", "true", "yes", "on"} or not guild_ids
     log_level = get("LOG_LEVEL", "INFO").upper()
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")

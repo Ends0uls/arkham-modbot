@@ -14,6 +14,7 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 | `/wikilist` | list everything, only you see it |
 | `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
 | `/dlc` | DLC folder number to name and back, `all` lists them |
+| `/setup` | server settings, see below. Only for people with Manage Server |
 
 Titles get slugified (`Adding Skins` is `?adding-skins`), singular and plural both work, and so do most keywords (`?lod`, `?pose`, `?install`). Put the section in front if you need to be specific: `?ak-meshes`. If something matches more than one page you get a list.
 
@@ -29,7 +30,7 @@ Wiki changes take up to 10 minutes or so (5 min polling plus GitHub's own cache,
 
 ## Auto replies
 
-In channels listed in `AUTO_REPLY_CHANNEL_IDS` it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things.
+In the channels added with `/setup add-channel` (or `AUTO_REPLY_CHANNEL_IDS` as the default) it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things.
 
 Everything that looks like a question gets logged with its top 3 scores, answered or not. You get a link instead of the message text:
 
@@ -38,7 +39,7 @@ Question https://discord.com/channels/...: answered | adding-skins 0.95, skin-sh
 Question https://discord.com/channels/...: not answered (score too low) | capes 0.55
 ```
 
-`docker compose logs | grep "not answered"` shows the near misses. If it misses obvious ones, add trigger phrases (below) or synonyms in `modbot/synonyms.py` (needs a rebuild). Too chatty? Raise `AUTO_REPLY_MIN_SCORE`.
+`docker compose logs | grep "not answered"` shows the near misses. If it misses obvious ones, add trigger phrases (below) or synonyms in `modbot/synonyms.py` (needs a rebuild). Too chatty? Raise the score with `/setup limits`.
 
 ## Extra commands
 
@@ -67,6 +68,22 @@ GitBook adds new pages to `SUMMARY.md`, so put `bot-commands.md` in `.siteignore
 `/dlc game:Batman: Arkham Knight search:401630` gives the name, `search:red hood` gives the folder number, `search:all` (or leave it out) lists the lot.
 
 It reads the "List of DLC folders" page in each game's section of the wiki, so it only knows Arkham Knight right now. Add the same kind of page (a table, number first, then name) for another game and it shows up after the next refresh.
+
+## /setup
+
+Server owners set the bot up from Discord, no `.env` editing:
+
+| | |
+| --- | --- |
+| `/setup show` | what's set, and what's still the default |
+| `/setup add-channel` / `remove-channel` | where it answers plain questions (forum channels work, their posts count) |
+| `/setup feature` | turn `?commands`, auto-answers or `/dlc` on or off |
+| `/setup limits` | how picky auto-answers are, and both cooldowns |
+| `/setup reset` | back to the defaults |
+
+Only people with Manage Server see it. To let other roles use it: Server Settings > Integrations > the bot > `/setup`.
+
+Each server has its own settings, saved in the cache volume, so they survive rebuilds. Whatever a server hasn't changed comes from `.env`.
 
 ## Setup
 
@@ -104,9 +121,9 @@ Everything's in `.env`. Run `docker compose up -d` after changing it, `restart` 
 | Variable | Default | |
 | --- | --- | --- |
 | `DISCORD_TOKEN` | | required |
-| `GUILD_IDS` | | servers that get the slash commands, comma-separated. Required unless `SYNC_GLOBAL` is on. `?` commands work everywhere regardless |
-| `SYNC_GLOBAL` | `false` | register slash commands in every server instead |
-| `AUTO_REPLY_CHANNEL_IDS` | | comma-separated, any server. Includes their threads. Empty = off |
+| `GUILD_IDS` | | only register slash commands in these servers, comma-separated. Empty = every server the bot is in |
+| `SYNC_GLOBAL` | `false` | register everywhere even when `GUILD_IDS` is set |
+| `AUTO_REPLY_CHANNEL_IDS` | | default auto-answer channels, comma-separated, any server. Includes their threads. Empty = off |
 | `AUTO_REPLY_MIN_SCORE` | `0.65` | 0.1 to 1 |
 | `AUTO_REPLY_COOLDOWN_SECONDS` | `60` | per channel |
 | `GUIDES_REPO` | `TheDoctor15/Batman-Arkham-Modding-Wiki` | has to be public |

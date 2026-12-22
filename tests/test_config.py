@@ -22,12 +22,18 @@ def test_guild_list(env, expected):
     assert load_config({"DISCORD_TOKEN": "x", **env}).guild_ids == expected
 
 
+def test_no_guilds_means_everywhere():
+    config = load_config({"DISCORD_TOKEN": "x"})
+    assert config.sync_global and config.guild_ids == frozenset()
+    assert not load_config(MINIMAL).sync_global
+
+
 def test_channel_list():
     assert load_config({**MINIMAL, "AUTO_REPLY_CHANNEL_IDS": "1, 2,3"}).auto_reply_channel_ids == {1, 2, 3}
 
 
 @pytest.mark.parametrize("change", [
-    {"DISCORD_TOKEN": ""}, {"GUILD_IDS": ""}, {"GUILD_IDS": "x"}, {"GUILD_IDS": "1,x"},
+    {"DISCORD_TOKEN": ""}, {"GUILD_IDS": "x"}, {"GUILD_IDS": "1,x"},
     {"AUTO_REPLY_CHANNEL_IDS": "#help"}, {"AUTO_REPLY_MIN_SCORE": "65"}, {"AUTO_REPLY_MIN_SCORE": "0"},
     {"REFRESH_MINUTES": "0"}, {"REFRESH_MINUTES": "nan"}, {"COOLDOWN_SECONDS": "-1"}, {"LOG_LEVEL": "LOUD"},
     {"WIKI_URL": "http://x"}, {"OVERRIDES_PATH": "bot.md"}, {"OVERRIDES_PATH": "Pages/bot.yml"},

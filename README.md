@@ -14,7 +14,7 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 | `/wikilist` | list everything, only you see it |
 | `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
 | `/dlc` | DLC folder number to name and back, `all` lists them |
-| `/setup` | server settings, see below. Only for people with Manage Server |
+| `/setup` | settings menu for this server, see below. Only for people with Manage Server |
 
 Titles get slugified (`Adding Skins` is `?adding-skins`), singular and plural both work, and so do most keywords (`?lod`, `?pose`, `?install`). Put the section in front if you need to be specific: `?ak-meshes`. If something matches more than one page you get a list.
 
@@ -30,7 +30,7 @@ Wiki changes take up to 10 minutes or so (5 min polling plus GitHub's own cache,
 
 ## Auto replies
 
-In the channels added with `/setup add-channel` (or `AUTO_REPLY_CHANNEL_IDS` as the default) it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things.
+In the channels picked in `/setup` (or `AUTO_REPLY_CHANNEL_IDS` as the default) it also picks up normal questions like "How do I make a new suit slot?" and links up to 3 pages. It's just word matching with some synonyms, so it'll miss things.
 
 Everything that looks like a question gets logged with its top 3 scores, answered or not. You get a link instead of the message text:
 
@@ -39,7 +39,7 @@ Question https://discord.com/channels/...: answered | adding-skins 0.95, skin-sh
 Question https://discord.com/channels/...: not answered (score too low) | capes 0.55
 ```
 
-`docker compose logs | grep "not answered"` shows the near misses. If it misses obvious ones, add trigger phrases (below) or synonyms in `modbot/synonyms.py` (needs a rebuild). Too chatty? Raise the score with `/setup limits`.
+`docker compose logs | grep "not answered"` shows the near misses. If it misses obvious ones, add trigger phrases (below) or synonyms in `modbot/synonyms.py` (needs a rebuild). Too chatty? Raise the pickiness in `/setup`, and use its Test button to try questions.
 
 ## Extra commands
 
@@ -71,17 +71,17 @@ It reads the "List of DLC folders" page in each game's section of the wiki, so i
 
 ## /setup
 
-Server owners set the bot up from Discord, no `.env` editing:
+Server owners set the bot up from Discord, no `.env` editing. `/setup` opens a menu only they can see:
 
-| | |
-| --- | --- |
-| `/setup show` | what's set, and what's still the default |
-| `/setup add-channel` / `remove-channel` | where it answers plain questions (forum channels work, their posts count) |
-| `/setup feature` | turn `?commands`, auto-answers or `/dlc` on or off |
-| `/setup limits` | how picky auto-answers are, and both cooldowns |
-| `/setup reset` | back to the defaults |
+- **Channels & features:** pick the auto-answer channels (several at once, forum channels work) and which features are on: `?commands`, auto-answers, `/dlc`
+- **Limits ›:** pickiness and both cooldowns, from presets or "Custom…" to type a value
+- **Save / Discard:** nothing changes until Save. The menu marks unsaved bits with ✏️ and untouched ones with *(default)*
+- **Test a question:** type a question and see what the bot would answer, with scores. Nothing gets posted
+- **Reset…:** back to the defaults, asks first
 
-Only people with Manage Server see it. To let other roles use it: Server Settings > Integrations > the bot > `/setup`.
+It warns (⚠️) when the bot is missing permissions in a picked channel, and shows who changed things last. The menu closes after 14 minutes, unsaved changes go with it.
+
+Only people with Manage Server can use it. To let other roles in: Server Settings > Integrations > the bot > `/setup`.
 
 Each server has its own settings, saved in the cache volume, so they survive rebuilds. Whatever a server hasn't changed comes from `.env`.
 

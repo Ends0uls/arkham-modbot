@@ -10,7 +10,8 @@ from discord.ext import tasks
 
 from .config import Config
 from .questions import pick
-from .settings import FEATURES, MAX_CHANNELS, GuildSettings, SettingsStore
+from .settings import GuildSettings, SettingsStore
+from .setup_menu import SetupDraft, SetupView, channel_problems
 from .store import WikiStore
 from .watchdog import Watchdog
 from .dlc import ALL, Dlc, DlcList
@@ -383,86 +384,32 @@ class ModBot(discord.Client):
 
     def _add_setup_commands(self) -> None:
         # Manage Server by default, owners can hand it out under Server Settings > Integrations
-        setup = app_commands.Group(name="setup", description="Set the bot up for this server", guild_only=True,
-                                   default_permissions=discord.Permissions(manage_guild=True))
-        channel_types = discord.TextChannel | discord.ForumChannel
+        @self.tree.command(name="setup", description="Set the bot up for this server (only you see the menu)")
+        @app_commands.default_permissions(manage_guild=True)
+        @app_commands.guild_only()
+        async def setup(interaction: discord.Interaction) -> None:
+            await self.open_setup(interaction)
 
-        @setup.command(name="show", description="What's set for this server")
-        async def show(interaction: discord.Interaction) -> None:
-            await self.setup_reply(interaction)
+    async def open_setup(self, interaction: discord.Interaction) -> None:
+        guild = interaction.guild
+        view = SetupView(SetupDraft(self.settings, interaction.guild_id), interaction.user.id,
+                         lambda channel: channel_problems(guild, channel), self.explain, interaction, log)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
 
-        @setup.command(name="add-channel", description="Answer questions in this channel")
-        @app_commands.describe(channel="Text or forum channel")
-        async def add_channel(interaction: discord.Interaction, channel: channel_types) -> None:
-            await self.setup_channel(interaction, channel.id, add=True)
-
-        @setup.command(name="remove-channel", description="Stop answering questions in this channel")
-        @app_commands.describe(channel="Text or forum channel")
-        async def remove_channel(interaction: discord.Interaction, channel: channel_types) -> None:
-            await self.setup_channel(interaction, channel.id, add=False)
-
-        @setup.command(name="feature", description="Turn a feature on or off for this server")
-        @app_commands.choices(feature=[app_commands.Choice(name=label, value=key) for key, label in FEATURES.items()])
-        async def feature(interaction: discord.Interaction, feature: app_commands.Choice[str], enabled: bool) -> None:
-            await self.setup_change(interaction, **{feature.value: enabled})
-
-        @setup.command(name="limits", description="How picky auto-answers are, and the cooldowns")
-        @app_commands.describe(min_score="0.1 to 1, higher = only answer when it's sure",
-                               answer_cooldown="Seconds between auto-answers in one channel",
-                               user_cooldown="Seconds between commands from one person")
-        async def limits(interaction: discord.Interaction,
-                         min_score: app_commands.Range[float, 0.1, 1.0] | None = None,
-                         answer_cooldown: app_commands.Range[int, 0, 86400] | None = None,
-                         user_cooldown: app_commands.Range[int, 0, 86400] | None = None) -> None:
-            values = {k: v for k, v in (("min_score", min_score), ("answer_cooldown", answer_cooldown),
-                                        ("user_cooldown", user_cooldown)) if v is not None}
-            await self.setup_change(interaction, **values)
-
-        @setup.command(name="reset", description="Back to the defaults")
-        async def reset(interaction: discord.Interaction) -> None:
-            self.settings.reset(interaction.guild_id)
-            log.info("Settings for guild %s reset by user %s", interaction.guild_id, interaction.user.id)
-            await self.setup_reply(interaction, "Back to the defaults.")
-
-        self.tree.add_command(setup)
-
-    def settings_embed(self, guild_id: int) -> discord.Embed:
-        current, changed = self.settings.get(guild_id), self.settings.changed(guild_id)
-
-        def note(name: str) -> str:
-            return "" if name in changed else " *(default)*"
-
-        channels = ", ".join(f"<#{c}>" for c in sorted(current.channels)) or "none"
-        lines = [
-            f"**Auto-answer channels:** {channels}{note('channels')}",
-            f"**Score needed to answer:** {current.min_score:g}{note('min_score')}",
-            f"**Auto-answer cooldown per channel:** {current.answer_cooldown:g} s{note('answer_cooldown')}",
-            f"**Command cooldown per person:** {current.user_cooldown:g} s{note('user_cooldown')}",
-            "",
-            *(f"**{label}:** {'on' if getattr(current, key) else 'off'}{note(key)}" for key, label in FEATURES.items()),
-        ]
-        return discord.Embed(title="Settings for this server", description="\n".join(lines), colour=COLOUR)
-
-    async def setup_reply(self, interaction: discord.Interaction, text: str = "") -> None:
-        await interaction.response.send_message(text or None, embed=self.settings_embed(interaction.guild_id),
-                                                ephemeral=True)
-
-    async def setup_change(self, interaction: discord.Interaction, **values) -> None:
-        if not values:
-            await self.setup_reply(interaction, "Nothing to change, fill in at least one option.")
-            return
-        self.settings.update(interaction.guild_id, **values)
-        log.info("Settings for guild %s changed by user %s: %s", interaction.guild_id, interaction.user.id,
-                 ", ".join(f"{k}={v}" for k, v in values.items()))
-        await self.setup_reply(interaction, "Saved.")
-
-    async def setup_channel(self, interaction: discord.Interaction, channel_id: int, add: bool) -> None:
-        channels = set(self.settings.get(interaction.guild_id).channels)
-        if add and channel_id not in channels and len(channels) >= MAX_CHANNELS:
-            await self.setup_reply(interaction, f"That's the limit ({MAX_CHANNELS}), remove one first.")
-            return
-        channels = channels | {channel_id} if add else channels - {channel_id}
-        await self.setup_change(interaction, channels=frozenset(channels))
+    def explain(self, text: str, settings: GuildSettings) -> str:
+        # /setup's test button: what would happen to this message in an auto-answer channel
+        question = self.store.matcher.match(text)
+        note = "" if settings.auto_reply else "\n-# Auto-answers are off right now, so it wouldn't post anything."
+        if question is None:
+            return "Not a question as far as the bot can tell, so it'd ignore it." + note
+        scores = ", ".join(f"{m.page.title} {m.score:.2f}" for m in question.matches[:3]) or "no page matched"
+        if question.skip:
+            return f"It wouldn't answer, the question looks {question.skip}. Scores: {scores}" + note
+        chosen = pick(question.matches, settings.min_score)
+        if not chosen:
+            return f"It wouldn't answer, nothing scores {settings.min_score:g} or more. Scores: {scores}" + note
+        lines = "\n".join(f"- {link(m.page)} ({m.score:.2f})" for m in chosen)
+        return f"It would answer with:\n{lines}" + note
 
     def _dlc_list(self, game: str) -> DlcList | None:
         game = game.strip().lower()

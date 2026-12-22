@@ -83,10 +83,15 @@ class SetupDraft:
     def unsaved(self, name: str) -> bool:
         return getattr(self.draft, name) != getattr(self.saved, name)
 
-    def save(self, user_id: int) -> dict:
-        # only what this menu changed, so two people editing at once don't undo each other
+    @property
+    def first_time(self) -> bool:
+        return self.store.last_change(self.guild_id) is None and not self.store.changed(self.guild_id)
+
+    def save(self, user_id: int, mark: bool = False) -> dict:
+        # only what this menu changed, so two people editing at once don't undo each other.
+        # mark: record it even with no changes, so the walkthrough doesn't come back
         changes = {f.name: getattr(self.draft, f.name) for f in fields(GuildSettings) if self.unsaved(f.name)}
-        if changes:
+        if changes or mark:
             self.store.update(self.guild_id, by=user_id, **changes)
         self.saved = self.draft = self.store.get(self.guild_id)
         return changes
@@ -139,11 +144,38 @@ class SetupView(ui.View):
         self.explain = explain
         self.opened = opened  # the /setup interaction, to close the menu on timeout
         self.log = log
-        self.page = "main"
+        self.page = "step1" if draft.first_time else "main"  # walkthrough on a server's first /setup
         self.build()
 
     def embed(self) -> discord.Embed:
+        if self.page.startswith("step"):
+            return self.step_embed()
         return self.draft.embed(self.problems)
+
+    def step_embed(self) -> discord.Embed:
+        d = self.draft.draft
+        step = int(self.page[-1])
+        if step == 1:
+            channels = ", ".join(f"<#{c}>" for c in sorted(d.channels)) or "none"
+            lines = ["**Where should I answer questions?**",
+                     "Pick the channels where I reply to questions by myself, like a help channel. "
+                     "Pick several, or none if you only want the commands.", "", f"**Picked:** {channels}"]
+            lines += [f"⚠️ <#{c}>: missing {', '.join(m)}" for c in sorted(d.channels) if (m := self.problems(c))]
+        elif step == 2:
+            lines = ["**What should be on?**",
+                     "- **?commands**: links pages, like `?mesh`",
+                     "- **auto-answers**: replies to questions in the channels from step 1",
+                     "- **/dlc**: looks up DLC folder numbers", "",
+                     "**On:** " + (", ".join(label for key, label in FEATURES.items() if getattr(d, key)) or "nothing")]
+        else:
+            channels = ", ".join(f"<#{c}>" for c in sorted(d.channels)) or "none"
+            features = ", ".join(label for key, label in FEATURES.items() if getattr(d, key)) or "nothing"
+            lines = ["**Try it out**",
+                     "Press **Test a question** and type something a member might ask. "
+                     "I'll show what I'd answer. Nothing gets posted.", "",
+                     f"**Channels:** {channels}", f"**On:** {features}", "",
+                     "Press **Finish** to save. Pickiness and cooldowns are under /setup later."]
+        return discord.Embed(title=f"Set up the bot · {step}/3", description="\n".join(lines), colour=COLOUR)
 
     async def refresh(self, interaction: discord.Interaction, note: str | None = None) -> None:
         self.build()
@@ -168,6 +200,22 @@ class SetupView(ui.View):
 
     def build(self) -> None:
         self.clear_items()
+        if self.page == "step1":
+            self._channels(row=0)
+            self._button("Next ›", discord.ButtonStyle.primary, self.on_next, 1)
+            self._button("Skip, show all settings", discord.ButtonStyle.secondary, self.on_skip, 1)
+            return
+        if self.page == "step2":
+            self._features(row=0)
+            self._button("‹ Back", discord.ButtonStyle.secondary, self.on_back, 1)
+            self._button("Next ›", discord.ButtonStyle.primary, self.on_next, 1)
+            self._button("Skip, show all settings", discord.ButtonStyle.secondary, self.on_skip, 1)
+            return
+        if self.page == "step3":
+            self._button("Test a question", discord.ButtonStyle.secondary, self.on_test, 0)
+            self._button("‹ Back", discord.ButtonStyle.secondary, self.on_back, 0)
+            self._button("Finish", discord.ButtonStyle.success, self.on_finish, 0)
+            return
         if self.page == "confirm":
             self._button("Yes, reset everything", discord.ButtonStyle.danger, self.on_reset_yes, 0)
             self._button("No", discord.ButtonStyle.secondary, self.on_reset_no, 0)
@@ -201,10 +249,10 @@ class SetupView(ui.View):
         button.callback = callback
         self.add_item(button)
 
-    def _channels(self) -> None:
+    def _channels(self, row: int = 0) -> None:
         picked = sorted(self.draft.draft.channels)
         select = ui.ChannelSelect(
-            placeholder="Auto-answer channels (pick any)", row=0, min_values=0, max_values=MAX_CHANNELS,
+            placeholder="Auto-answer channels (pick any)", row=row, min_values=0, max_values=MAX_CHANNELS,
             channel_types=[discord.ChannelType.text, discord.ChannelType.news, discord.ChannelType.forum],
             default_values=[discord.SelectDefaultValue.from_channel(discord.Object(c)) for c in picked])
 
@@ -215,9 +263,9 @@ class SetupView(ui.View):
         select.callback = callback
         self.add_item(select)
 
-    def _features(self) -> None:
+    def _features(self, row: int = 1) -> None:
         d = self.draft.draft
-        select = ui.Select(placeholder="Features that are on", row=1, min_values=0, max_values=len(FEATURES),
+        select = ui.Select(placeholder="Features that are on", row=row, min_values=0, max_values=len(FEATURES),
                            options=[discord.SelectOption(label=label, value=key, default=getattr(d, key))
                                     for key, label in FEATURES.items()])
 
@@ -246,6 +294,27 @@ class SetupView(ui.View):
         self.add_item(select)
 
     # buttons
+
+    async def on_next(self, interaction: discord.Interaction) -> None:
+        self.page = f"step{int(self.page[-1]) + 1}"
+        await self.refresh(interaction)
+
+    async def on_back(self, interaction: discord.Interaction) -> None:
+        self.page = f"step{int(self.page[-1]) - 1}"
+        await self.refresh(interaction)
+
+    async def on_skip(self, interaction: discord.Interaction) -> None:
+        self.page = "main"
+        await self.refresh(interaction, "Here's everything. Nothing is saved until you press Save.")
+
+    async def on_finish(self, interaction: discord.Interaction) -> None:
+        changes = self.draft.save(interaction.user.id, mark=True)
+        if self.log:
+            self.log.info("Guild %s set up by user %s: %s", self.draft.guild_id, interaction.user.id,
+                          ", ".join(f"{k}={sorted(v) if isinstance(v, frozenset) else v}" for k, v in changes.items())
+                          or "defaults")
+        self.page = "main"
+        await self.refresh(interaction, "All set! This is the full menu, open it any time with /setup.")
 
     async def on_save(self, interaction: discord.Interaction) -> None:
         changes = self.draft.save(interaction.user.id)

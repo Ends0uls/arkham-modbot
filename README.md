@@ -71,7 +71,7 @@ It reads the "List of DLC folders" page in each game's section of the wiki, so i
 
 ## /setup
 
-Server owners set the bot up from Discord, no `.env` editing. `/setup` opens a menu only they can see:
+Server owners set the bot up from Discord, no `.env` editing. The first `/setup` in a server walks through it in three steps (channels, features, test a question, Finish). After that `/setup` opens a menu only they can see:
 
 - **Channels & features:** pick the auto-answer channels (several at once, forum channels work) and which features are on: `?commands`, auto-answers, `/dlc`
 - **Limits ›:** pickiness and both cooldowns, from presets or "Custom…" to type a value

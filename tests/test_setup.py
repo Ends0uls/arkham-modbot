@@ -27,9 +27,14 @@ def clicker(user=OWNER):
                            response=AsyncMock(), followup=AsyncMock())
 
 
-def menu(tmp_path, settings=None, problems=no_problems, explain=lambda text, s: f"explained {text}"):
+def menu(tmp_path, settings=None, problems=no_problems, explain=lambda text, s: f"explained {text}", done=True):
+    # done: the server already went through the walkthrough
+    settings = settings or store(tmp_path)
+    if done and settings.last_change(GUILD) is None:
+        settings.update(GUILD, by=OWNER)
+
     async def make():
-        return SetupView(SetupDraft(settings or store(tmp_path), GUILD), OWNER, problems, explain)
+        return SetupView(SetupDraft(settings, GUILD), OWNER, problems, explain)
     return asyncio.run(make())
 
 
@@ -76,7 +81,10 @@ def test_setup_opens_a_private_menu(tmp_path):
     asyncio.run(bot.open_setup(inter))
     sent = inter.response.send_message.await_args.kwargs
     assert sent["ephemeral"] and isinstance(sent["view"], SetupView)
-    assert sent["embed"].title == "Bot settings"
+    assert sent["embed"].title == "Set up the bot · 1/3"
+    bot.settings.update(GUILD, by=OWNER)
+    asyncio.run(bot.open_setup(inter))
+    assert inter.response.send_message.await_args.kwargs["embed"].title == "Bot settings"
 
 
 # the draft
@@ -322,3 +330,73 @@ def test_channel_problems():
     guild = SimpleNamespace(me=me, get_channel=lambda c: text if c == 1 else None)
     assert channel_problems(guild, 1) == ["Send Messages", "Embed Links"]
     assert channel_problems(guild, 2) == ["the channel is gone"]
+
+
+# first-time walkthrough
+
+
+def walkthrough(tmp_path):
+    settings = store(tmp_path)
+    return settings, menu(tmp_path, settings, explain=lambda text, s: f"would answer {text} with {sorted(s.channels)}",
+                          done=False)
+
+
+def test_first_setup_is_a_walkthrough(tmp_path):
+    settings, view = walkthrough(tmp_path)
+    assert view.page == "step1" and view.embed().title == "Set up the bot · 1/3"
+    assert [getattr(i, "label", None) for i in view.children] == [None, "Next ›", "Skip, show all settings"]
+    choose(view, "Auto-answer channels", [SimpleNamespace(id=70)], discord.ui.ChannelSelect)
+    inter = click(view, "Next ›")
+    assert shown(inter)["embed"].title == "Set up the bot · 2/3"
+    choose(view, "Features", ["commands", "auto_reply"])
+    inter = click(view, "Next ›")
+    text = shown(inter)["embed"].description
+    assert "**Channels:** <#70>" in text and "**On:** ?commands, auto-answers" in text
+    assert settings.get(GUILD) == DEFAULTS  # nothing saved yet
+
+    test = click(view, "Test a question").response.send_modal.await_args.args[0]
+    test.question._value = "how?"
+    submit = clicker()
+    asyncio.run(test.on_submit(submit))
+    assert submit.response.send_message.await_args.args[0] == "would answer how? with [70]"  # uses the picks
+
+    inter = click(view, "Finish")
+    assert shown(inter)["content"].startswith("All set!") and view.page == "main"
+    assert settings.get(GUILD).channels == {70} and not settings.get(GUILD).dlc
+    assert menu(tmp_path, settings).page == "main"  # only the first time
+
+
+def test_walkthrough_back(tmp_path):
+    _, view = walkthrough(tmp_path)
+    click(view, "Next ›")
+    click(view, "Next ›")
+    inter = click(view, "‹ Back")
+    assert shown(inter)["embed"].title == "Set up the bot · 2/3"
+    click(view, "‹ Back")
+    assert view.page == "step1"
+
+
+def test_walkthrough_warns_about_permissions(tmp_path):
+    settings = store(tmp_path)
+    view = menu(tmp_path, settings, problems=lambda c: ["Embed Links"], done=False)
+    choose(view, "Auto-answer channels", [SimpleNamespace(id=70)], discord.ui.ChannelSelect)
+    assert "⚠️ <#70>: missing Embed Links" in view.embed().description
+
+
+def test_finishing_with_no_changes_still_counts(tmp_path):
+    settings, view = walkthrough(tmp_path)
+    click(view, "Next ›")
+    click(view, "Next ›")
+    click(view, "Finish")
+    assert settings.get(GUILD) == DEFAULTS and settings.last_change(GUILD)[0] == OWNER
+    assert menu(tmp_path, settings).page == "main"
+
+
+def test_skip_keeps_the_picks_unsaved(tmp_path):
+    settings, view = walkthrough(tmp_path)
+    choose(view, "Auto-answer channels", [SimpleNamespace(id=70)], discord.ui.ChannelSelect)
+    inter = click(view, "Skip, show all settings")
+    assert "Nothing is saved until you press Save" in shown(inter)["content"] and view.page == "main"
+    assert "Unsaved changes" in shown(inter)["embed"].description
+    assert settings.get(GUILD) == DEFAULTS
+    assert menu(tmp_path, settings, done=False).page == "step1"  # not done yet, so it comes back

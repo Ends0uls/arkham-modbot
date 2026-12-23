@@ -195,7 +195,7 @@ def interaction(user_id=EXPERT):
 
 
 def test_command_names(tmp_path):
-    assert {c.name for c in make_bot(tmp_path).tree.get_commands()} == {"wiki", "wikilist", "wikireload", "dlc", "setup"}
+    assert {c.name for c in make_bot(tmp_path).tree.get_commands()} == {"wiki", "wikilist", "wikireload", "dlc", "setup", "Find wiki page"}
 
 
 def test_slash_wiki(tmp_path):
@@ -298,8 +298,8 @@ def test_reload_is_open_to_everyone_with_a_global_cooldown(tmp_path):
 
 
 @pytest.mark.parametrize("env, expected", [
-    ({}, {8: 5, 9: 5, None: 0}), ({"GUILD_IDS": "9"}, {9: 5, None: 0}),
-    ({"SYNC_GLOBAL": "true"}, {None: 5, 8: 0, 9: 0}), ({"GUILD_IDS": ""}, {None: 5}),
+    ({}, {8: 6, 9: 6, None: 0}), ({"GUILD_IDS": "9"}, {9: 6, None: 0}),
+    ({"SYNC_GLOBAL": "true"}, {None: 6, 8: 0, 9: 0}), ({"GUILD_IDS": ""}, {None: 6}),
 ])
 def test_commands_are_synced_to_one_place_only(tmp_path, env, expected):
     bot = make_bot(tmp_path, **env)
@@ -473,3 +473,50 @@ def test_help_is_not_a_page_name(tmp_path):
     wiki = make_wiki(overrides=table)
     assert wiki.lookup("help") == [] and any("'help' cannot be used" in w for w in wiki.warnings)
     assert wiki.suggest("helpp") == "help"
+
+
+def find_page(bot, text, channel_send=None, user_id=EXPERT):
+    inter = interaction(user_id)
+    inter.user.display_name = "Helper"
+    target = message(text, author=BEGINNER, channel=50)
+    if channel_send:
+        target.channel.send = channel_send
+    asyncio.run(bot.find_page(inter, target))
+    return inter, target
+
+
+def test_find_wiki_page_is_a_right_click_command(tmp_path):
+    bot = make_bot(tmp_path)
+    command = bot.tree.get_command("Find wiki page", type=discord.AppCommandType.message)
+    assert command is not None and command.guild_only
+
+
+def test_find_wiki_page_replies_to_the_message(tmp_path, caplog):
+    bot = make_bot(tmp_path, COOLDOWN_SECONDS="0")
+    with caplog.at_level(logging.INFO):
+        inter, target = find_page(bot, "my suit slot doesnt show up ingame")  # not phrased as a question
+    sent = target.channel.send.await_args.kwargs
+    assert sent["reference"].message_id == 100 and "/adding-skins)" in sent["embed"].description
+    assert sent["embed"].footer.text == "Suggested by Helper"
+    assert inter.followup.send.await_args.args[0] == "Posted under their message."
+    assert inter.followup.send.await_args.kwargs["ephemeral"]
+    assert "Find wiki page by user 2" in caplog.text and "doesnt show" not in caplog.text
+
+
+@pytest.mark.parametrize("text, reply", [
+    ("lol", "Couldn't find a page that fits that message. Try `/wiki`."),
+    ("   ", "That message has no text to go on."),
+])
+def test_find_wiki_page_nothing(tmp_path, text, reply):
+    inter, target = find_page(make_bot(tmp_path, COOLDOWN_SECONDS="0"), text)
+    assert inter.response.send_message.await_args.args[0] == reply
+    assert inter.response.send_message.await_args.kwargs["ephemeral"]
+    target.channel.send.assert_not_awaited()
+
+
+def test_find_wiki_page_without_permission_shows_it_privately(tmp_path):
+    forbidden = AsyncMock(side_effect=discord.Forbidden(Mock(status=403, reason="no"), "Missing Permissions"))
+    inter, _ = find_page(make_bot(tmp_path, COOLDOWN_SECONDS="0"), "how do capes work", channel_send=forbidden)
+    call = inter.followup.send.await_args
+    assert call.args[0].startswith("I can't post in this channel") and call.kwargs["ephemeral"]
+    assert "/capes)" in call.kwargs["embed"].description

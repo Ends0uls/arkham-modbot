@@ -15,6 +15,7 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 | `/wikilist` | list everything, only you see it |
 | `/wikireload` | check the wiki for changes now (60s cooldown, shared) |
 | `/dlc` | DLC folder number to name and back, `all` lists them |
+| Right-click a message → Apps → **Find wiki page** | replies to that message with the best matching pages. Handy for helpers, it doesn't need the message to be a question |
 | `/setup` | settings menu for this server, see below. Only for people with Manage Server |
 
 Titles get slugified (`Adding Skins` is `?adding-skins`), singular and plural both work, and so do most keywords (`?lod`, `?pose`, `?install`). Put the section in front if you need to be specific: `?ak-meshes`. If something matches more than one page you get a list.

@@ -27,6 +27,7 @@ COLOUR = 0xFF7B19  # the wiki's accent colour
 PAGE_CHARS = 3500
 MAX_LISTS = 5
 MAX_MATCHES = 10
+FIND_MIN_SCORE = 0.3  # right-click "Find wiki page": a person asked, so it can be less sure than auto-answers
 
 
 class Cooldown:
@@ -399,6 +400,42 @@ class ModBot(discord.Client):
             return [app_commands.Choice(name=f"{d.number} {d.name}"[:100], value=d.number) for d in items[:25]]
 
         self._add_setup_commands()
+        self._add_find_command()
+
+    def _add_find_command(self) -> None:
+        # right-click a message > Apps > Find wiki page. Open to everyone, owners can limit it in Integrations
+        @app_commands.guild_only()
+        async def find(interaction: discord.Interaction, message: discord.Message) -> None:
+            await self.find_page(interaction, message)
+
+        self.tree.add_command(app_commands.ContextMenu(name="Find wiki page", callback=find))
+
+    async def find_page(self, interaction: discord.Interaction, message: discord.Message) -> None:
+        if await self._on_cooldown(interaction):
+            return
+        if not message.content.strip():
+            await interaction.response.send_message("That message has no text to go on.", ephemeral=True)
+            return
+        matches = self.store.matcher.rank(message.content)
+        chosen = pick(matches, FIND_MIN_SCORE)
+        scores = ", ".join(f"{m.page.name} {m.score:.2f}" for m in matches[:3]) or "-"
+        log.info("Find wiki page by user %s on %s: %s | %s", interaction.user.id, message.jump_url,
+                 f"posted {len(chosen)}" if chosen else "nothing", scores)
+        if not chosen:
+            await interaction.response.send_message(
+                "Couldn't find a page that fits that message. Try `/wiki`.", ephemeral=True)
+            return
+        embed = matches_embed("This might help", [m.page for m in chosen])
+        embed.set_footer(text=f"Suggested by {interaction.user.display_name}"[:200])
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await message.channel.send(embed=embed, reference=message.to_reference(fail_if_not_exists=False))
+        except discord.HTTPException as exc:
+            log.warning("Find wiki page could not post in channel %s: %s", message.channel.id, exc)
+            await interaction.followup.send("I can't post in this channel, here it is so you can share it:",
+                                            embed=embed, ephemeral=True)
+            return
+        await interaction.followup.send("Posted under their message.", ephemeral=True)
 
     def _add_setup_commands(self) -> None:
         # Manage Server by default, owners can hand it out under Server Settings > Integrations

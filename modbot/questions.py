@@ -144,6 +144,16 @@ class QuestionMatcher:
                 return Question([Match(p, round(s, 2)) for p, s in ranked], skip)
         return None
 
+    def rank(self, text: str) -> list[Match]:
+        # like match, but someone picked this message on purpose, so no "is it a question" check
+        text = re.sub(r"```.*?```|`[^`]*`|https?://\S+|<[^>\s]+>", " ", text[:MAX_CHARS], flags=re.S)
+        asked_games = _games(text)
+        best: dict[Page, float] = {}
+        for sentence in re.split(r"[.!?\n]+(?:\s|$)|\n", text):
+            for page, score in self._scores(_clean(sentence), asked_games):
+                best[page] = max(score, best.get(page, 0))
+        return [Match(p, round(s, 2)) for p, s in sorted(best.items(), key=lambda item: -item[1])]
+
     def _scores(self, sentence: str, asked_games: set[str]):
         for pattern in GAMES.values():
             sentence = pattern.sub(" ", sentence)

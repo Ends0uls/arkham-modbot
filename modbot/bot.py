@@ -27,6 +27,7 @@ COLOUR = 0xFF7B19  # the wiki's accent colour
 PAGE_CHARS = 3500
 MAX_LISTS = 5
 MAX_MATCHES = 10
+SUGGESTION_TIMEOUT = 5 * 60
 FIND_MIN_SCORE = 0.3  # right-click "Find wiki page": a person asked, so it can be less sure than auto-answers
 
 
@@ -139,6 +140,46 @@ def list_embeds(wiki: Wiki, pages: list[Page] | None = None, title: str = "Wiki 
                       description=text, colour=COLOUR)
         for i, text in enumerate(texts, 1)
     ]
+
+
+class SuggestionView(discord.ui.View):
+    # "Did you mean" buttons. A click turns the message into that page
+    def __init__(self, names: list[str], wiki_source):
+        super().__init__(timeout=SUGGESTION_TIMEOUT)
+        self.message: discord.Message | None = None
+        self._wiki = wiki_source  # callable, the wiki can reload while the buttons are up
+        for name in names:
+            button = discord.ui.Button(label=f"?{name}"[:80], style=discord.ButtonStyle.secondary)
+            button.callback = self._pick(name)
+            self.add_item(button)
+
+    def _pick(self, name: str):
+        async def callback(interaction: discord.Interaction) -> None:
+            wiki = self._wiki()
+            pages = wiki.lookup(name)
+            if not pages:
+                await interaction.response.edit_message(content=f"`?{name}` isn't on the wiki any more.", view=None)
+            else:
+                await interaction.response.edit_message(content=None, embed=answer_embed(name, pages, wiki), view=None)
+            self.stop()
+        return callback
+
+    async def on_timeout(self) -> None:
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+
+def suggestion_reply(names: list[str], wiki_source) -> dict:
+    # ?wiki and ?help stay as text, the rest get buttons
+    words = [n for n in names if n in (*RESERVED, HELP)]
+    pages = [n for n in names if n not in words]
+    text = "Did you mean " + " or ".join(f"`?{n}`" for n in names) + "?"
+    if not pages:
+        return {"content": text}
+    return {"content": "Did you mean…" if not words else text, "view": SuggestionView(pages, wiki_source)}
 
 
 def help_embed(settings: GuildSettings, wiki_url: str) -> discord.Embed:
@@ -292,9 +333,9 @@ class ModBot(discord.Client):
             replies = [(own, {"embed": embed}) for embed in list_embeds(wiki)]
         elif pages := wiki.lookup(word):
             replies = [(reply_target(message, self.user.id), {"embed": answer_embed(word, pages, wiki)})]
-        elif message.content.strip() == match[0] and (close := wiki.suggest(word)):
+        elif message.content.strip() == match[0] and (close := wiki.suggestions(word)):
             # only a bare ?word, otherwise "?what are you doing" gets suggestions
-            replies = [(own, {"content": f"Did you mean `?{close}`?"})]
+            replies = [(own, suggestion_reply(close, lambda: self.store.wiki))]
         else:
             return
         if self.cooldown.hit(message.author.id, settings.user_cooldown):
@@ -328,7 +369,9 @@ class ModBot(discord.Client):
     async def _send(channel, replies) -> None:
         try:
             for reference, content in replies:
-                await channel.send(reference=reference, **content)
+                sent = await channel.send(reference=reference, **content)
+                if "view" in content:
+                    content["view"].message = sent  # so it can drop its buttons later
         except discord.Forbidden:
             log.warning("Missing permissions to answer in channel %s", channel.id)
         except discord.HTTPException as exc:

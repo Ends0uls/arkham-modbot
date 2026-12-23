@@ -83,7 +83,8 @@ def test_reply_targeting(tmp_path, reply_to, expected):
 
 def test_suggestion_goes_to_the_person_who_typed_it(tmp_path):
     [sent] = say(make_bot(tmp_path), message("?partcles", reply_to=BEGINNER))
-    assert sent["content"] == "Did you mean `?particles`?"
+    assert sent["content"] == "Did you mean…"
+    assert [b.label for b in sent["view"].children] == ["?particles"]
     assert sent["reference"].message_id == 100
 
 
@@ -520,3 +521,53 @@ def test_find_wiki_page_without_permission_shows_it_privately(tmp_path):
     call = inter.followup.send.await_args
     assert call.args[0].startswith("I can't post in this channel") and call.kwargs["ephemeral"]
     assert "/capes)" in call.kwargs["embed"].description
+
+
+
+def click_suggestion(view, label):
+    inter = interaction()
+    button = next(b for b in view.children if b.label == label)
+    asyncio.run(button.callback(inter))
+    return inter.response.edit_message.await_args.kwargs
+
+
+def test_did_you_mean_buttons(tmp_path):
+    bot = make_bot(tmp_path)
+    msg = message("?mehses")
+    [sent] = say(bot, msg)
+    view = sent["view"]
+    assert sent["content"] == "Did you mean…" and 1 <= len(view.children) <= 3
+    assert view.children[0].label == "?meshes"
+    assert view.message is msg.channel.send.return_value  # remembered, to drop the buttons later
+    edited = click_suggestion(view, "?meshes")
+    assert edited["content"] is None and edited["view"] is None and edited["embed"].url == URL
+
+
+def test_did_you_mean_uses_the_current_wiki(tmp_path):
+    bot = make_bot(tmp_path)
+    [sent] = say(bot, message("?mehses"))
+    bot.store.wiki = make_wiki(summary="* [Other](other.md)\n", siteignore="")
+    edited = click_suggestion(sent["view"], "?meshes")
+    assert edited["content"] == "`?meshes` isn't on the wiki any more."
+
+
+def test_did_you_mean_timeout_drops_the_buttons(tmp_path):
+    bot = make_bot(tmp_path)
+    msg = message("?mehses")
+    [sent] = say(bot, msg)
+    asyncio.run(sent["view"].on_timeout())
+    msg.channel.send.return_value.edit.assert_awaited_with(view=None)
+
+
+def test_did_you_mean_reserved_words_stay_text(tmp_path):
+    [sent] = say(make_bot(tmp_path), message("?wikki"))
+    assert sent["content"] == "Did you mean `?wiki`?" and "view" not in sent
+
+
+def test_up_to_three_buttons(tmp_path):
+    bot = make_bot(tmp_path)
+    bot.store.wiki = make_wiki(summary="* [Rainy](a.md)\n* [Rains](b.md)\n* [Rainx](c.md)\n* [Rainz](d.md)\n",
+                               siteignore="")
+    [sent] = say(bot, message("?rainq"))
+    assert len(sent["view"].children) == 3
+    assert make_wiki().suggestions("xy") == []

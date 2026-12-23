@@ -8,7 +8,7 @@ Commands come straight from the wiki's `SUMMARY.md`, so adding a page to the wik
 
 | | |
 | --- | --- |
-| `?mesh` | link a page. Use it as a reply and the bot answers that person instead of you |
+| `?mesh` | link a page. Use it as a reply and the bot answers that person instead of you. Typos get "Did you mean" buttons |
 | `?help` | short how-to, only mentions what's on in that server |
 | `?wiki`, `?guides` | list everything |
 | `/wiki <section> <type> [name]` | pick a section, Page or Collection, then which one. Leave the name empty for the list |

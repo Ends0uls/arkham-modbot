@@ -288,23 +288,31 @@ class Wiki:
         return []
 
     def suggest(self, word: str) -> str | None:
+        found = self.suggestions(word, 1)
+        return found[0] if found else None
+
+    def suggestions(self, word: str, limit: int = 3) -> list[str]:
+        # commands that look like a typo of word, best first
         word = slugify(word)
         if len(word) < 3:
-            return None
+            return []
         known = {w: key(w) for w in (*RESERVED, HELP)}
         for index in (self.collections, self.extras, self.titles, self.qualified, self.parts):
             for k in index:
                 known[k] = known[self._shown[k]] = k
-        matches = difflib.get_close_matches(word, known, n=1, cutoff=FUZZY_CUTOFF)
-        if not matches:
-            return None
-        k = known[matches[0]]
-        if k in RESERVED_KEYS:
-            return matches[0]
-        if k in self.collections:
-            return self.collections[k].name
-        pages = self.lookup(k)
-        return pages[0].name if len(pages) == 1 else self._shown[k]
+        names: list[str] = []
+        for match in difflib.get_close_matches(word, known, n=limit * 3, cutoff=FUZZY_CUTOFF):
+            k = known[match]
+            if k in RESERVED_KEYS:
+                name = match
+            elif k in self.collections:
+                name = self.collections[k].name
+            else:
+                pages = self.lookup(k)
+                name = pages[0].name if len(pages) == 1 else self._shown[k]
+            if name not in names:
+                names.append(name)
+        return names[:limit]
 
     def search(self, text: str, limit: int = 25) -> list[Page]:
         text = text.lower().strip().removeprefix("?")
